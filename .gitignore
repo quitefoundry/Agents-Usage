@@ -1,0 +1,18 @@
+# Build artifacts (binaries are distributed via GitHub Releases / Microsoft Store)
+bin/*.exe
+bin/*.pdb
+dist/
+
+# Local scratch / logs / credentials
+*.log
+*.bak
+*.dat
+settings.json
+order.json
+launch-modes.json
+credentials.dat
+.vs/
+.vscode/
+obj/
+Thumbs.db
+desktop.ini
