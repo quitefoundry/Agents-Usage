@@ -32,6 +32,7 @@ namespace AgentsPlugin
 
         private static NotifyIcon _trayIcon;
         private static ContextMenuStrip _trayMenu;
+        private static ToolStripMenuItem _themeMenu;
         private static Font _trayMenuFont;
         private static Icon _normalIcon;
         private static Icon _urgentIcon;
@@ -344,9 +345,67 @@ namespace AgentsPlugin
         {
             if (_trayMenu == null) return;
             bool dark = Theme.IsDarkMode;
-            _trayMenu.Renderer = new FluentMenuRenderer(dark);
-            _trayMenu.ForeColor = dark ? Color.FromArgb(243, 245, 248) : Color.FromArgb(27, 27, 27);
-            _trayMenu.BackColor = dark ? Color.FromArgb(32, 34, 41) : Color.FromArgb(249, 249, 249);
+            var renderer = new FluentMenuRenderer(dark);
+            var fg = dark ? Color.FromArgb(243, 245, 248) : Color.FromArgb(27, 27, 27);
+            var bg = dark ? Color.FromArgb(32, 34, 41) : Color.FromArgb(249, 249, 249);
+            _trayMenu.Renderer = renderer;
+            _trayMenu.ForeColor = fg;
+            _trayMenu.BackColor = bg;
+            if (_themeMenu != null && _themeMenu.HasDropDownItems)
+            {
+                _themeMenu.DropDown.Renderer = renderer;
+                _themeMenu.DropDown.ForeColor = fg;
+                _themeMenu.DropDown.BackColor = bg;
+            }
+        }
+
+        private static void PopulateThemeMenu()
+        {
+            if (_themeMenu == null) return;
+            var slugs = Theme.ListAllThemeSlugs();
+            string current = AppStorage.LoadSettings().ActiveTheme ?? "auto";
+            bool needsRebuild = _themeMenu.DropDownItems.Count != slugs.Count;
+            if (!needsRebuild)
+            {
+                for (int i = 0; i < slugs.Count; i++)
+                {
+                    if (!string.Equals(_themeMenu.DropDownItems[i].Tag as string, slugs[i], StringComparison.OrdinalIgnoreCase))
+                    {
+                        needsRebuild = true;
+                        break;
+                    }
+                }
+            }
+            if (needsRebuild)
+            {
+                _themeMenu.DropDownItems.Clear();
+                foreach (var slug in slugs)
+                {
+                    string sSlug = slug;
+                    string label = string.Equals(sSlug, "auto", StringComparison.OrdinalIgnoreCase)
+                        ? "System (Windows Auto)"
+                        : sSlug;
+                    var ti = new ToolStripMenuItem(label) { Tag = sSlug };
+                    ti.Click += (sender, args) =>
+                    {
+                        var st = AppStorage.LoadSettings();
+                        st.ActiveTheme = sSlug;
+                        AppStorage.SaveSettings(st);
+                        _flyout.ApplyActiveTheme(sSlug != "auto");
+                        ApplyTrayMenuTheme();
+                        RebuildTrayIcons();
+                        _flyout.ShowAtTaskbar();
+                    };
+                    _themeMenu.DropDownItems.Add(ti);
+                }
+            }
+            foreach (ToolStripItem item in _themeMenu.DropDownItems)
+            {
+                var mi = item as ToolStripMenuItem;
+                if (mi != null)
+                    mi.Checked = string.Equals(mi.Tag as string, current, StringComparison.OrdinalIgnoreCase);
+            }
+            ApplyTrayMenuTheme();
         }
 
         private static void SetupUsageWatcher(Application app)
@@ -423,33 +482,11 @@ namespace AgentsPlugin
             var agentsMdItem = new ToolStripMenuItem("Edit AGENTS.md");
             agentsMdItem.Click += (s, e) => AgentsInstructionsManager.OpenInEditor();
 
-            // Theme submenu
-            var themeMenu = new ToolStripMenuItem("Theme");
-            themeMenu.DropDownOpening += (s, e) =>
-            {
-                themeMenu.DropDownItems.Clear();
-                string current = AppStorage.LoadSettings().ActiveTheme ?? "auto";
-                foreach (var slug in Theme.ListAllThemeSlugs())
-                {
-                    string sSlug = slug;
-                    string label = string.Equals(sSlug, "auto", StringComparison.OrdinalIgnoreCase)
-                        ? "System (Windows Auto)"
-                        : sSlug;
-                    var ti = new ToolStripMenuItem(label);
-                    ti.Checked = string.Equals(sSlug, current, StringComparison.OrdinalIgnoreCase);
-                    ti.Click += (sender, args) =>
-                    {
-                        var st = AppStorage.LoadSettings();
-                        st.ActiveTheme = sSlug;
-                        AppStorage.SaveSettings(st);
-                        _flyout.ApplyActiveTheme(sSlug != "auto");
-                        ApplyTrayMenuTheme();
-                        RebuildTrayIcons();
-                    };
-                    themeMenu.DropDownItems.Add(ti);
-                }
-            };
-            themeMenu.DropDownItems.Add("Loading...");
+            // Theme submenu (populate upfront and update checks in place to avoid WinForms click drops)
+            _themeMenu = new ToolStripMenuItem("Theme");
+            _themeMenu.DropDownOpening += (s, e) => PopulateThemeMenu();
+            PopulateThemeMenu();
+            var themeMenu = _themeMenu;
 
             var syncItem = new ToolStripMenuItem("Cross-Device Sync Folder...");
             syncItem.Checked = AppStorage.LoadSettings().SyncMode;
@@ -517,7 +554,8 @@ namespace AgentsPlugin
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(demoItem);
             menu.Items.Add(startupItem);
-            menu.Items.Add(updateItem);
+            if (!UpdateChecker.IsRunningAsMsix())
+                menu.Items.Add(updateItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
 
@@ -554,6 +592,7 @@ namespace AgentsPlugin
 
         private static async Task CheckForUpdatesAsync(bool manual)
         {
+            if (UpdateChecker.IsRunningAsMsix()) return;
             try
             {
                 var info = await UpdateChecker.CheckAsync(manual).ConfigureAwait(false);

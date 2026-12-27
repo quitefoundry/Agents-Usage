@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace AgentsPlugin
@@ -28,6 +30,27 @@ namespace AgentsPlugin
         private const string CacheKey = "update_check";
         private const long CheckIntervalMs = 24L * 3600 * 1000;
         private static readonly HttpClient Http;
+        private static bool? _isMsix;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetCurrentPackageFullName(ref int packageFullNameLength, StringBuilder packageFullName);
+
+        public static bool IsRunningAsMsix()
+        {
+            if (_isMsix.HasValue) return _isMsix.Value;
+            try
+            {
+                int len = 0;
+                int rc = GetCurrentPackageFullName(ref len, null);
+                // 15700 = APPMODEL_ERROR_NO_PACKAGE; 122 = ERROR_INSUFFICIENT_BUFFER (meaning we ARE packaged)
+                _isMsix = (rc == 0 || rc == 122);
+            }
+            catch
+            {
+                _isMsix = false;
+            }
+            return _isMsix.Value;
+        }
 
         static UpdateChecker()
         {
@@ -53,6 +76,8 @@ namespace AgentsPlugin
         public static async Task<UpdateInfo> CheckAsync(bool force = false)
         {
             var result = new UpdateInfo();
+            // Store (MSIX) builds are updated automatically by the Microsoft Store.
+            if (IsRunningAsMsix()) return result;
             var cached = AppStorage.LoadCache(CacheKey);
             long now = Collectors.NowMs();
             if (!force && cached != null && (now - JsonHelper.Long(cached, "checkedAtMs")) < CheckIntervalMs)

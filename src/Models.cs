@@ -261,7 +261,7 @@ namespace AgentsPlugin
         public string DefaultAgent { get; set; }
         public string DefaultLocalModel { get; set; }
         public bool DemoMode { get; set; }
-        public HashSet<string> DisabledProviders { get; set; }
+        public List<string> DisabledProviders { get; set; }
         public List<string> Order { get; set; }
         public int SwitchAlertThreshold { get; set; }
         public string EditorCommand { get; set; }
@@ -276,7 +276,7 @@ namespace AgentsPlugin
             RefreshIntervalSec = 900;
             DefaultAgent = "";
             DefaultLocalModel = "";
-            DisabledProviders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            DisabledProviders = new List<string>();
             Order = new List<string>();
             SwitchAlertThreshold = 95;
             EditorCommand = "";

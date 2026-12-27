@@ -134,7 +134,7 @@ namespace AgentsPlugin
                 var json = File.ReadAllText(AppPaths.SettingsPath, Encoding.UTF8);
                 var s = JsonHelper.Deserialize<AppSettings>(json);
                 if (s.RefreshIntervalSec < 30) s.RefreshIntervalSec = 900;
-                if (s.DisabledProviders == null) s.DisabledProviders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (s.DisabledProviders == null) s.DisabledProviders = new List<string>();
                 if (s.Order == null) s.Order = new List<string>();
                 if (s.SwitchAlertThreshold <= 0) s.SwitchAlertThreshold = 95;
                 return s;

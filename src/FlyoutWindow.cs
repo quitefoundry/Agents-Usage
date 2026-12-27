@@ -1472,7 +1472,9 @@ namespace AgentsPlugin
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(12, 10, 12, 10),
                 Cursor = Cursors.Hand,
-                ToolTip = "Start your default agent on a new " + title.ToLowerInvariant()
+                ToolTip = kind == "theme"
+                    ? "Ask your default agent to design a custom theme (switch built-in themes via tray right-click → Theme)"
+                    : "Start your default agent on a new " + title.ToLowerInvariant()
             };
 
             var rowPanel = new StackPanel
@@ -2015,6 +2017,7 @@ namespace AgentsPlugin
                 }
                 else
                 {
+                    if (!_settings.DisabledProviders.Exists(x => string.Equals(x, rec.Id, StringComparison.OrdinalIgnoreCase)))
                     _settings.DisabledProviders.Add(rec.Id);
                     AppStorage.SaveSettings(_settings);
                 }

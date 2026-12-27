@@ -156,7 +156,7 @@ namespace AgentsPlugin
                 if (batch == null) continue;
                 foreach (var rec in batch)
                 {
-                    if (rec != null && rec.Ready && !settings.DisabledProviders.Contains(rec.Id) && seenLines.Add(rec.LineId))
+                    if (rec != null && rec.Ready && !settings.DisabledProviders.Exists(x => string.Equals(x, rec.Id, StringComparison.OrdinalIgnoreCase)) && seenLines.Add(rec.LineId))
                         merged.Add(rec);
                 }
             }
