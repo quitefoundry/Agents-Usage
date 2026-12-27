@@ -76,11 +76,15 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for provider env vars, local paths, token
 
 ## 4. How Updates Work
 
+Always update when a new release comes out so you stay current with provider API changes, installer updates, and bug fixes.
+
 | Where you installed it | How updates happen | What you do |
 |---|---|---|
 | **Microsoft Store** | Automatic background updates via the Store app | Nothing |
-| **GitHub `Agents.exe`** | Checks `releases/latest` at most once every 24h (or tray menu **Check for updates**) and shows a Windows notification plus `Update vX.Y.Z` | Click the notification or `Update vX.Y.Z`, then click **Yes**. Downloads `Agents.exe` and `SHA256SUMS.txt`, checks the SHA-256 hash, swaps in place, and restarts |
+| **GitHub `Agents.exe`** | Checks `releases/latest` at most once every 24h (or tray menu **Check for updates**) and shows a Windows notification plus `· Update vX.Y.Z` next to the version in the flyout | Click the notification or `· Update vX.Y.Z`, then click **Yes**. Downloads `Agents.exe` and `SHA256SUMS.txt`, checks the SHA-256 hash, swaps in place, and restarts |
 | **GitHub `.zip`** | Same 1-click updater replaces `Agents.exe` in your extracted folder | Same as above (only re-extract if you want updated `skills\` files) |
+
+*(Users still on `v1.0.0` or `v1.0.1` should download the latest release once manually; after that, future updates are 1-click.)*
 
 ## 5. Build From Source
 
@@ -107,6 +111,14 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 - Verify any release manually with `Get-FileHash .\Agents.exe -Algorithm SHA256` against `SHA256SUMS.txt`.
 
 Read [SECURITY.md](SECURITY.md) for the full policy and vulnerability reporting details.
+
+## 7. Contributing & Testing
+
+Because no single person has paid subscriptions for every AI provider, community testing helps a lot.
+
+1. **Test and report:** Try building locally with `.\build.ps1` and check how your providers, CLI installers, and Free/Paid tiers behave. If something breaks or looks off, open an [Issue](https://github.com/quitefoundry/agents-usage/issues) with the provider name and error text (never paste API keys or tokens).
+2. **Share setups and ideas:** Drop custom `colors.toml` themes, `%LOCALAPPDATA%\Agents\usage\` plugins, or feature requests in [Discussions](https://github.com/quitefoundry/agents-usage/discussions).
+3. **Send a pull request:** Fork the repo, create a branch for one focused fix or provider, run `powershell -ExecutionPolicy Bypass -File .\build.ps1` to make sure it compiles cleanly, verify your change locally, and open a PR describing what you tested.
 
 ## Credits
 
