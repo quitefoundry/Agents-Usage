@@ -94,14 +94,18 @@ namespace AgentsPlugin
             try { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); } catch { }
 
             bool openArg = false;
+            bool updatedArg = false;
             string themeArg = null;
             for (int i = 0; i < args.Length; i++)
             {
                 if (string.Equals(args[i], "--demo", StringComparison.OrdinalIgnoreCase)) _sessionDemoMode = true;
                 else if (string.Equals(args[i], "--open", StringComparison.OrdinalIgnoreCase)) openArg = true;
+                else if (string.Equals(args[i], "--updated", StringComparison.OrdinalIgnoreCase)) updatedArg = true;
                 else if (string.Equals(args[i], "--theme", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     themeArg = args[++i];
             }
+
+            UpdateChecker.CleanupOldExecutable();
 
             if (!string.IsNullOrEmpty(themeArg))
             {
@@ -116,6 +120,11 @@ namespace AgentsPlugin
             using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
             using (var themeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ThemeEventName))
             {
+                if (!createdNew && updatedArg)
+                {
+                    try { createdNew = mutex.WaitOne(TimeSpan.FromSeconds(5)); }
+                    catch (AbandonedMutexException) { createdNew = true; }
+                }
                 if (!createdNew)
                 {
                     if (!string.IsNullOrEmpty(themeArg)) themeEvent.Set();
@@ -605,7 +614,7 @@ namespace AgentsPlugin
                         _lastNotifiedVersion = info.LatestVersion;
                         ShowBalloon(
                             "Agents Usage v" + info.LatestVersion + " available",
-                            "Open Agents Usage and click 'Update v" + info.LatestVersion + "' to download from GitHub.",
+                            "Open Agents Usage and click 'Update v" + info.LatestVersion + "' to install in one click.",
                             ToolTipIcon.Info);
                     }
                     else if (manual && !info.UpdateAvailable)

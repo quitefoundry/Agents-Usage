@@ -59,6 +59,7 @@ namespace AgentsPlugin
         private readonly StackPanel _heroButtons;
         private readonly StackPanel _bodyStack;
         private string _latestReleaseUrl = AppInfo.ReleasesUrl;
+        private UpdateInfo _latestUpdate;
 
         public DateTime LastDeactivatedUtc { get; private set; }
 
@@ -144,7 +145,17 @@ namespace AgentsPlugin
                 Cursor = Cursors.Hand,
                 Visibility = Visibility.Collapsed
             };
-            _updateBadge.MouseLeftButtonUp += (s, e) => Launcher.OpenUrl(_latestReleaseUrl);
+            _updateBadge.MouseLeftButtonUp += (s, e) =>
+            {
+                if (_latestUpdate != null && _latestUpdate.UpdateAvailable && !UpdateChecker.IsRunningAsMsix())
+                {
+                    var t = UpdateChecker.InstallUpdateWithPromptAsync(_latestUpdate);
+                }
+                else
+                {
+                    Launcher.OpenUrl(_latestReleaseUrl);
+                }
+            };
             titleRow.Children.Add(_heroTitle);
             titleRow.Children.Add(_heroVersion);
             titleRow.Children.Add(_updateBadge);
@@ -266,11 +277,12 @@ namespace AgentsPlugin
 
         public void SetUpdateAvailable(UpdateInfo info)
         {
+            _latestUpdate = info;
             if (info != null && info.UpdateAvailable)
             {
                 _latestReleaseUrl = !string.IsNullOrEmpty(info.ReleaseUrl) ? info.ReleaseUrl : AppInfo.ReleasesUrl;
                 _updateBadge.Text = "· Update v" + info.LatestVersion;
-                _updateBadge.ToolTip = "New version available on GitHub (click to download)";
+                _updateBadge.ToolTip = "Click to download, verify SHA-256, and update automatically";
                 _updateBadge.Visibility = Visibility.Visible;
             }
             else
