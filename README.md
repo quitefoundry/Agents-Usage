@@ -63,6 +63,22 @@ Your settings, theme choice, cache, and encrypted keys live separately in `%LOCA
 - **Free tier & official endpoints:** Shows live Free tiers where exposed (Codex Monthly, Grok Weekly, Cursor `about --format json`, OpenCode Go `/inference/go/v1/usage`, OpenRouter 0-credit Free).
 - **Low idle footprint:** Single `~396 KB` `.NET Framework 4.8` WPF binary with zero external dependencies. Clears its card tree when hidden and trims working set down to a few MB idle.
 
+### Tray Icon & Right-Click Menu
+
+- **Left-click** the robot icon to toggle the usage flyout.
+- **Hover** to see a live usage summary. When any active agent hits 90%+ usage, low prepaid balance, or out of credits, the icon turns **red** and hovering names the affected agent.
+- **Right-click** the tray icon for quick controls:
+  - **Open Agents Usage** / **Launch Default Agent** / **Add Subscription / Agent...**
+  - **Refresh Usage** (forces an immediate live check across all providers)
+  - **Edit AGENTS.md** (opens your shared `%USERPROFILE%\.agents\AGENTS.md`)
+  - **Theme** (switch live between System Auto and built-in/custom palettes)
+  - **Cross-Device Sync Folder...** (merge usage across PCs via OneDrive, Dropbox, or Syncthing)
+  - **Demo Preview Mode** (preview sample multi-account data safely)
+  - **Start with Windows** (no admin rights needed)
+  - **Global Hotkey** (`Ctrl+Shift+A`, `Ctrl+Shift+U`, `Ctrl+Alt+A`, or `Off`)
+  - **Check for updates (`vX.Y.Z`)** *(GitHub standalone builds only; Microsoft Store updates automatically)*
+  - **Exit**
+
 ## 3. Supported Providers
 
 | Category | Providers |
@@ -78,10 +94,12 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for provider env vars, local paths, token
 
 Always update when a new release comes out so you stay current with provider API changes, installer updates, and bug fixes.
 
+> **Manual check anytime:** Right-click the robot tray icon and click **`Check for updates (vX.Y.Z)`**. If a newer release exists, you will get a Windows notification and a **`· Update vX.Y.Z`** link right next to the version in the flyout header. Click either one and confirm **Yes** to update in one click.
+
 | Where you installed it | How updates happen | What you do |
 |---|---|---|
 | **Microsoft Store** | Automatic background updates via the Store app | Nothing |
-| **GitHub `Agents.exe`** | Checks `releases/latest` at most once every 24h (or tray menu **Check for updates**) and shows a Windows notification plus `· Update vX.Y.Z` next to the version in the flyout | Click the notification or `· Update vX.Y.Z`, then click **Yes**. Downloads `Agents.exe` and `SHA256SUMS.txt`, checks the SHA-256 hash, swaps in place, and restarts |
+| **GitHub `Agents.exe`** | Checks `releases/latest` at most once every 24h (or tray menu **`Check for updates (vX.Y.Z)`**) and shows a Windows notification plus **`· Update vX.Y.Z`** next to the version in the flyout | Click the notification or **`· Update vX.Y.Z`**, then click **Yes**. Downloads `Agents.exe` and `SHA256SUMS.txt`, checks the SHA-256 hash, swaps in place, and restarts |
 | **GitHub `.zip`** | Same 1-click updater replaces `Agents.exe` in your extracted folder | Same as above (only re-extract if you want updated `skills\` files) |
 
 *(Users still on `v1.0.0` or `v1.0.1` should download the latest release once manually; after that, future updates are 1-click.)*
