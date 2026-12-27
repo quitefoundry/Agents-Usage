@@ -286,12 +286,23 @@ namespace AgentsPlugin
                 _refreshTimer.Tick += (s, e) => { var t = RefreshUsageAsync(false); };
                 _refreshTimer.Start();
 
+                // Seed last display snapshot immediately so startup never flashes the Add-provider grid.
+                if (!_sessionDemoMode)
+                {
+                    var snap = AppStorage.LoadSnapshot();
+                    if (snap.Count > 0)
+                    {
+                        _flyout.SeedCachedRecords(snap);
+                        UpdateTrayTooltip(snap);
+                    }
+                }
+
                 app.Dispatcher.BeginInvoke(new Action(async () =>
                 {
-                    await RefreshUsageAsync(false);
                     if (openArg || _sessionDemoMode)
                         _flyout.ShowAtTaskbar();
-                    else
+                    await RefreshUsageAsync(false);
+                    if (!openArg && !_sessionDemoMode)
                         ScheduleWorkingSetTrim();
                     await CheckForUpdatesAsync(false);
                 }));
@@ -847,16 +858,45 @@ namespace AgentsPlugin
                 _trayIcon.Text = "Agents Usage · Click to add a subscription";
                 return;
             }
+            var urgentParts = new List<string>();
             var parts = new List<string>();
             foreach (var r in records)
             {
                 if (r.Account != null && !r.Account.Active) continue;
                 var best = FlyoutWindow.BindingWindow(r);
                 if (best != null)
-                    parts.Add(r.Name + " " + (int)Math.Round(best.Percent * 100) + "%");
+                {
+                    int pct = (int)Math.Round(best.Percent * 100);
+                    parts.Add(r.Name + " " + pct + "%");
+                    if (best.Percent >= 0.90)
+                    {
+                        string wName = string.IsNullOrEmpty(best.Title) ? "" : " " + best.Title;
+                        urgentParts.Add(r.Name + wName + " " + pct + "%");
+                    }
+                }
+                else if (r.UsageStatusText == "Out of credits")
+                {
+                    urgentParts.Add(r.Name + " out of credits");
+                }
+                else if (r.Balance != null && r.Balance.Funded > 0 && (r.Balance.Remaining / r.Balance.Funded) <= 0.10)
+                {
+                    int leftPct = (int)Math.Round((r.Balance.Remaining / r.Balance.Funded) * 100);
+                    urgentParts.Add(r.Name + " " + leftPct + "% left");
+                }
+                else if (r.Spend != null && r.Spend.Cap > 0 && (r.Spend.Amount / r.Spend.Cap) >= 0.90)
+                {
+                    int capPct = (int)Math.Round((r.Spend.Amount / r.Spend.Cap) * 100);
+                    urgentParts.Add(r.Name + " " + capPct + "% cap");
+                }
             }
             string tip;
-            if (parts.Count > 0)
+            if (urgentParts.Count > 0)
+            {
+                tip = "Limit alert: " + urgentParts[0];
+                if (urgentParts.Count > 1)
+                    tip += " +" + (urgentParts.Count - 1) + " more";
+            }
+            else if (parts.Count > 0)
             {
                 tip = "Agents Usage · " + string.Join(" · ", parts.ToArray());
             }

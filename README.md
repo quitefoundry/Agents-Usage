@@ -12,7 +12,7 @@ A tiny native Windows 11 taskbar tray app (`Agents.exe`) that tracks your AI cod
   </a>
   &nbsp;&nbsp;
   <a href="https://github.com/quitefoundry/agents-usage/releases/latest/download/Agents.exe">
-    <img src="https://img.shields.io/badge/Direct_Download-Agents.exe_(~363_KB)-0969da?style=for-the-badge&logo=windows11" alt="Direct Download Agents.exe" />
+    <img src="https://img.shields.io/badge/Direct_Download-Agents.exe_(~396_KB)-0969da?style=for-the-badge&logo=windows11" alt="Direct Download Agents.exe" />
   </a>
 </p>
 
@@ -57,7 +57,11 @@ Your settings, theme choice, cache, and encrypted keys live separately in `%LOCA
 - **Multi-account support:** Add multiple accounts per provider (`claude`, `codex`, `grok`, `agy`, `openrouter`), rename inline, drag to reorder, and star a default account.
 - **Make something cool:** Clicking Theme, Plugin, App, or Game launches your starred default agent in Windows Terminal with the prompt ready. If no default is starred yet, an inline picker lets you choose one of your added agents directly.
 - **Edit AGENTS.md:** Keeps `%USERPROFILE%\.agents\AGENTS.md` and starter skills synced across installed agent folders (backing up differing files as `.bak`).
-- **Low idle footprint:** Single `~363 KB` `.NET Framework 4.8` WPF binary with zero external dependencies. Clears its card tree when hidden and trims working set down to a few MB idle.
+- **Instant startup & urgent tray alerts:** Opens straight to your last cached usage snapshot (no provider-logo flash while live limits refresh). The tray icon turns red at 90%+ usage, low balance, or out of credits, and hovering names the affected agent.
+- **Installed CLI tick marks & Custom CLI:** The Add picker marks CLIs already installed on disk with a green checkmark, runs atomic health-checked installs with rollback on broken downloads, and lets you add any favorite CLI (with monogram icon and optional drop-in usage JSON).
+- **Clearer card controls:** Always-visible subtle trash icon opens an inline bar to hide/remove a card (keeping CLI and transcripts) or uninstall the CLI separately.
+- **Free tier & official endpoints:** Shows live Free tiers where exposed (Codex Monthly, Grok Weekly, Cursor `about --format json`, OpenCode Go `/inference/go/v1/usage`, OpenRouter 0-credit Free).
+- **Low idle footprint:** Single `~396 KB` `.NET Framework 4.8` WPF binary with zero external dependencies. Clears its card tree when hidden and trims working set down to a few MB idle.
 
 ## 3. Supported Providers
 

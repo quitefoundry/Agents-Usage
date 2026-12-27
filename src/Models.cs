@@ -257,6 +257,22 @@ namespace AgentsPlugin
         }
     }
 
+    public sealed class CustomAgentDef
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string Cmd { get; set; }
+        public string InstallPs { get; set; }
+
+        public CustomAgentDef()
+        {
+            Id = "";
+            Name = "";
+            Cmd = "";
+            InstallPs = "";
+        }
+    }
+
     public sealed class AppSettings
     {
         public int RefreshIntervalSec { get; set; }
@@ -265,6 +281,7 @@ namespace AgentsPlugin
         public bool DemoMode { get; set; }
         public List<string> DisabledProviders { get; set; }
         public List<string> Order { get; set; }
+        public List<CustomAgentDef> CustomAgents { get; set; }
         public int SwitchAlertThreshold { get; set; }
         public string EditorCommand { get; set; }
         public string ActiveTheme { get; set; }
@@ -282,6 +299,7 @@ namespace AgentsPlugin
             DefaultLocalModel = "";
             DisabledProviders = new List<string>();
             Order = new List<string>();
+            CustomAgents = new List<CustomAgentDef>();
             SwitchAlertThreshold = 95;
             EditorCommand = "";
             ActiveTheme = "auto";
@@ -318,7 +336,7 @@ namespace AgentsPlugin
                 ProviderId = "grok", Name = "Grok", Group = "subscription", HarnessCmd = "grok",
                 SupportsMultiAccount = true, IsDeviceOrCliLogin = true, LoginCmdHint = "grok login",
                 WindowsInstallPs = "try { irm https://x.ai/cli/install.ps1 | iex } catch { if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @xai-official/grok } else { throw } }",
-                WindowsUninstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm uninstall -g @xai-official/grok @vibe-kit/grok-cli 2>$null }; Remove-Item -Force -ErrorAction SilentlyContinue \"$env:USERPROFILE\\.local\\bin\\grok.exe\",\"$env:LOCALAPPDATA\\grok\\bin\\grok.exe\"",
+                WindowsUninstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm uninstall -g @xai-official/grok @vibe-kit/grok-cli 2>$null }; Remove-Item -Force -ErrorAction SilentlyContinue \"$env:USERPROFILE\\.grok\\bin\\grok.exe\",\"$env:USERPROFILE\\.grok\\bin\\gork.exe\",\"$env:USERPROFILE\\.grok\\bin\\agent.exe\",\"$env:USERPROFILE\\.local\\bin\\grok.exe\",\"$env:LOCALAPPDATA\\grok\\bin\\grok.exe\"",
                 EnvVarName = "XAI_API_KEY"
             },
             new ProviderDef

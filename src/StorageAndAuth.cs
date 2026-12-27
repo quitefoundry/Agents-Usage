@@ -136,6 +136,7 @@ namespace AgentsPlugin
                 if (s.RefreshIntervalSec < 30) s.RefreshIntervalSec = 900;
                 if (s.DisabledProviders == null) s.DisabledProviders = new List<string>();
                 if (s.Order == null) s.Order = new List<string>();
+                if (s.CustomAgents == null) s.CustomAgents = new List<CustomAgentDef>();
                 if (s.SwitchAlertThreshold <= 0) s.SwitchAlertThreshold = 95;
                 return s;
             }
@@ -145,10 +146,42 @@ namespace AgentsPlugin
             }
         }
 
+        private static void WriteAllBytesAtomic(string path, byte[] bytes)
+        {
+            string tmp = path + ".tmp." + Process.GetCurrentProcess().Id;
+            try
+            {
+                File.WriteAllBytes(tmp, bytes);
+                if (File.Exists(path))
+                {
+                    try { File.Replace(tmp, path, null); }
+                    catch
+                    {
+                        File.Copy(tmp, path, true);
+                        try { File.Delete(tmp); } catch { }
+                    }
+                }
+                else
+                {
+                    File.Move(tmp, path);
+                }
+            }
+            catch
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                throw;
+            }
+        }
+
+        private static void WriteAllTextAtomic(string path, string text)
+        {
+            WriteAllBytesAtomic(path, Encoding.UTF8.GetBytes(text ?? ""));
+        }
+
         public static void SaveSettings(AppSettings settings)
         {
             AppPaths.EnsureDirs();
-            File.WriteAllText(AppPaths.SettingsPath, JsonHelper.Serialize(settings), Encoding.UTF8);
+            WriteAllTextAtomic(AppPaths.SettingsPath, JsonHelper.Serialize(settings));
         }
 
         public static List<string> LoadOrder()
@@ -168,7 +201,7 @@ namespace AgentsPlugin
         public static void SaveOrder(List<string> order)
         {
             AppPaths.EnsureDirs();
-            File.WriteAllText(AppPaths.OrderPath, JsonHelper.Serialize(order ?? new List<string>()), Encoding.UTF8);
+            WriteAllTextAtomic(AppPaths.OrderPath, JsonHelper.Serialize(order ?? new List<string>()));
         }
 
         public static Dictionary<string, string> LoadLaunchModes()
@@ -204,7 +237,7 @@ namespace AgentsPlugin
                 AppPaths.EnsureDirs();
                 var map = LoadLaunchModes();
                 map[lineId] = mode;
-                File.WriteAllText(AppPaths.LaunchModesPath, JsonHelper.Serialize(map), Encoding.UTF8);
+                WriteAllTextAtomic(AppPaths.LaunchModesPath, JsonHelper.Serialize(map));
             }
             catch { }
         }
@@ -232,7 +265,7 @@ namespace AgentsPlugin
             string json = JsonHelper.Serialize(list ?? new List<StoredCredential>());
             byte[] raw = Encoding.UTF8.GetBytes(json);
             byte[] encrypted = ProtectedData.Protect(raw, Entropy, DataProtectionScope.CurrentUser);
-            File.WriteAllBytes(AppPaths.CredentialsPath, encrypted);
+            WriteAllBytesAtomic(AppPaths.CredentialsPath, encrypted);
         }
 
         public static void AddOrUpdateCredential(StoredCredential cred)
@@ -357,7 +390,7 @@ namespace AgentsPlugin
             try
             {
                 AppPaths.EnsureDirs();
-                File.WriteAllText(CacheFile(key), JsonHelper.Serialize(payload), Encoding.UTF8);
+                WriteAllTextAtomic(CacheFile(key), JsonHelper.Serialize(payload));
             }
             catch { }
         }
@@ -373,6 +406,75 @@ namespace AgentsPlugin
             catch
             {
                 return null;
+            }
+        }
+
+        private static string SnapshotPath
+        {
+            get { return Path.Combine(AppPaths.CacheDir, "last-snapshot.json"); }
+        }
+
+        public static void SaveSnapshot(List<AgentRecord> records)
+        {
+            try
+            {
+                AppPaths.EnsureDirs();
+                var slim = new List<AgentRecord>();
+                foreach (var r in (records ?? new List<AgentRecord>()))
+                {
+                    if (r == null) continue;
+                    slim.Add(new AgentRecord
+                    {
+                        Id = r.Id,
+                        Name = r.Name,
+                        IconId = r.IconId,
+                        LineId = r.LineId,
+                        TierLabel = r.TierLabel,
+                        Ready = r.Ready,
+                        UsageStatusText = r.UsageStatusText,
+                        AuthHelpText = r.AuthHelpText,
+                        Limits = r.Limits ?? new List<LimitWindow>(),
+                        LimitsStale = true,
+                        LimitsFetchedAtMs = r.LimitsFetchedAtMs,
+                        ResetCredits = r.ResetCredits,
+                        Balance = r.Balance,
+                        Spend = r.Spend,
+                        LocalModel = r.LocalModel,
+                        HasLocalStats = r.HasLocalStats,
+                        HasPromptStats = r.HasPromptStats,
+                        Scope = r.Scope,
+                        SyncDeviceCount = r.SyncDeviceCount,
+                        TodayPrompts = r.TodayPrompts,
+                        TodaySessions = r.TodaySessions,
+                        TodayTotalTokens = r.TodayTotalTokens,
+                        RecentDays = r.RecentDays ?? new List<DayTokens>(),
+                        Account = r.Account == null ? null : new AccountEntry
+                        {
+                            Id = r.Account.Id,
+                            Label = r.Account.Label,
+                            Email = r.Account.Email,
+                            Plan = r.Account.Plan,
+                            Active = r.Account.Active,
+                            Primary = r.Account.Primary
+                        }
+                    });
+                }
+                WriteAllTextAtomic(SnapshotPath, JsonHelper.Serialize(slim));
+            }
+            catch { }
+        }
+
+        public static List<AgentRecord> LoadSnapshot()
+        {
+            try
+            {
+                if (!File.Exists(SnapshotPath)) return new List<AgentRecord>();
+                var list = JsonHelper.Deserialize<List<AgentRecord>>(File.ReadAllText(SnapshotPath, Encoding.UTF8));
+                return list ?? new List<AgentRecord>();
+            }
+            catch
+            {
+                return new List<AgentRecord>();
             }
         }
 
@@ -608,6 +710,7 @@ namespace AgentsPlugin
             addDirs(Path.Combine(AppPaths.LocalAppData, "Microsoft", "WinGet", "Links"));
             addDirs(Path.Combine(AppPaths.UserHome, ".claude", "bin"));
             addDirs(Path.Combine(AppPaths.UserHome, ".codex", "bin"));
+            addDirs(Path.Combine(AppPaths.UserHome, ".grok", "bin"));
             addDirs(Path.Combine(AppPaths.UserHome, ".antigravity", "bin"));
             addDirs(Path.Combine(AppPaths.LocalAppData, "agy", "bin"));
             addDirs(Path.Combine(AppPaths.LocalAppData, "Programs", "antigravity", "bin"));
@@ -825,9 +928,19 @@ namespace AgentsPlugin
         public static void LaunchAgentTerminal(string providerId, AccountEntry account = null, string prompt = null, string localModelTarget = null, bool loginMode = false)
         {
             var def = ProviderCatalog.Find(providerId);
+            CustomAgentDef custom = null;
+            if (def == null && !string.IsNullOrEmpty(providerId) && providerId.StartsWith("custom:", StringComparison.OrdinalIgnoreCase))
+            {
+                string cId = providerId.Substring("custom:".Length);
+                var st = AppStorage.LoadSettings();
+                custom = st.CustomAgents != null
+                    ? st.CustomAgents.Find(x => string.Equals(x.Id, cId, StringComparison.OrdinalIgnoreCase))
+                    : null;
+                if (custom == null) return;
+            }
             string rawCmd = !string.IsNullOrEmpty(localModelTarget)
                 ? "opencode"
-                : (def != null && !string.IsNullOrEmpty(def.HarnessCmd) ? def.HarnessCmd : providerId);
+                : (custom != null ? custom.Cmd : (def != null && !string.IsNullOrEmpty(def.HarnessCmd) ? def.HarnessCmd : providerId));
             string cmd = IsSafeIdentifier(rawCmd) ? rawCmd : "";
             if (string.IsNullOrEmpty(cmd)) return;
             if (!string.IsNullOrEmpty(localModelTarget) && !IsSafeModelTarget(localModelTarget))
@@ -861,7 +974,7 @@ namespace AgentsPlugin
             sb.AppendLine("function Refresh-AgentPath {");
             sb.AppendLine("  $machine = [Environment]::GetEnvironmentVariable('Path','Machine')");
             sb.AppendLine("  $user = [Environment]::GetEnvironmentVariable('Path','User')");
-            sb.AppendLine("  $extra = @(\"$env:USERPROFILE\\.local\\bin\", \"$env:APPDATA\\npm\", \"$env:LOCALAPPDATA\\Microsoft\\WinGet\\Links\", \"$env:LOCALAPPDATA\\agy\\bin\", \"$env:LOCALAPPDATA\\GitHubCopilotCLI\", \"$env:USERPROFILE\\.claude\\bin\", \"$env:USERPROFILE\\.codex\\bin\", \"$env:LOCALAPPDATA\\cursor-agent\", \"$env:USERPROFILE\\.kimi-code\\bin\", \"C:\\Program Files\\nodejs\") -join ';'");
+            sb.AppendLine("  $extra = @(\"$env:USERPROFILE\\.local\\bin\", \"$env:APPDATA\\npm\", \"$env:LOCALAPPDATA\\Microsoft\\WinGet\\Links\", \"$env:LOCALAPPDATA\\agy\\bin\", \"$env:USERPROFILE\\.antigravity\\bin\", \"$env:LOCALAPPDATA\\GitHubCopilotCLI\", \"$env:LOCALAPPDATA\\Programs\\OpenCode\", \"$env:LOCALAPPDATA\\Programs\\OpenCode\\bin\", \"$env:USERPROFILE\\.claude\\bin\", \"$env:USERPROFILE\\.codex\\bin\", \"$env:USERPROFILE\\.grok\\bin\", \"$env:LOCALAPPDATA\\cursor-agent\", \"$env:USERPROFILE\\.kimi-code\\bin\", \"C:\\Program Files\\nodejs\") -join ';'");
             sb.AppendLine("  $env:PATH = \"$extra;$user;$machine;$env:PATH\"");
             sb.AppendLine("}");
             sb.AppendLine("function Test-IsAdmin {");
@@ -869,8 +982,58 @@ namespace AgentsPlugin
             sb.AppendLine("  $p = New-Object Security.Principal.WindowsPrincipal($id)");
             sb.AppendLine("  return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)");
             sb.AppendLine("}");
+            sb.AppendLine("function Get-CliCandidatePaths([string]$CmdName) {");
+            sb.AppendLine("  $dirs = @(\"$env:USERPROFILE\\.local\\bin\", \"$env:APPDATA\\npm\", \"$env:LOCALAPPDATA\\agy\\bin\", \"$env:USERPROFILE\\.antigravity\\bin\", \"$env:LOCALAPPDATA\\GitHubCopilotCLI\", \"$env:LOCALAPPDATA\\Programs\\OpenCode\", \"$env:LOCALAPPDATA\\Programs\\OpenCode\\bin\", \"$env:USERPROFILE\\.claude\\bin\", \"$env:USERPROFILE\\.codex\\bin\", \"$env:USERPROFILE\\.grok\\bin\", \"$env:LOCALAPPDATA\\cursor-agent\", \"$env:USERPROFILE\\.kimi-code\\bin\")");
+            sb.AppendLine("  $found = @()");
+            sb.AppendLine("  foreach ($d in $dirs) { foreach ($e in @('.exe','.cmd','.bat','.ps1')) { $p = Join-Path $d ($CmdName + $e); if (Test-Path -LiteralPath $p) { $found += $p } } }");
+            sb.AppendLine("  $gc = Get-Command $CmdName -ErrorAction SilentlyContinue");
+            sb.AppendLine("  if ($gc -and $gc.Source -and (Test-Path -LiteralPath $gc.Source) -and ($found -notcontains $gc.Source)) { $found += $gc.Source }");
+            sb.AppendLine("  return $found");
+            sb.AppendLine("}");
+            sb.AppendLine("function Clear-StaleCliArtifacts([string]$ProvId) {");
+            sb.AppendLine("  if ($ProvId -eq 'codex') {");
+            sb.AppendLine("    $lk = Join-Path $env:USERPROFILE '.codex\\packages\\standalone\\install.lock'");
+            sb.AppendLine("    if (Test-Path -LiteralPath $lk) { Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $lk }");
+            sb.AppendLine("  } elseif ($ProvId -eq 'claude') {");
+            sb.AppendLine("    $dl = Join-Path $env:USERPROFILE '.claude\\downloads'");
+            sb.AppendLine("    if (Test-Path -LiteralPath $dl) { Get-ChildItem -LiteralPath $dl -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @('.exe','.part','.tmp') } | Remove-Item -Force -ErrorAction SilentlyContinue }");
+            sb.AppendLine("  }");
+            sb.AppendLine("  foreach ($d in @(\"$env:USERPROFILE\\.grok\\bin\", \"$env:USERPROFILE\\.local\\bin\", \"$env:USERPROFILE\\.kimi-code\\bin\")) {");
+            sb.AppendLine("    if (Test-Path -LiteralPath $d) { Get-ChildItem -LiteralPath $d -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @('.part','.tmp') } | Remove-Item -Force -ErrorAction SilentlyContinue }");
+            sb.AppendLine("  }");
+            sb.AppendLine("}");
+            sb.AppendLine("function Test-AgentCliHealthy([string]$CmdName) {");
+            sb.AppendLine("  $gc = Get-Command $CmdName -ErrorAction SilentlyContinue");
+            sb.AppendLine("  if (-not $gc -or -not $gc.Source -or -not (Test-Path -LiteralPath $gc.Source)) { return $false }");
+            sb.AppendLine("  $src = $gc.Source");
+            sb.AppendLine("  $fi = Get-Item -LiteralPath $src -ErrorAction SilentlyContinue");
+            sb.AppendLine("  if (-not $fi -or $fi.Length -le 0) { return $false }");
+            sb.AppendLine("  $ext = [IO.Path]::GetExtension($src).ToLowerInvariant()");
+            sb.AppendLine("  if ($ext -eq '.exe') {");
+            sb.AppendLine("    try {");
+            sb.AppendLine("      $fs = [IO.File]::OpenRead($src)");
+            sb.AppendLine("      $b = New-Object byte[] 2");
+            sb.AppendLine("      $read = $fs.Read($b, 0, 2); $fs.Close()");
+            sb.AppendLine("      if ($read -lt 2 -or $b[0] -ne 0x4D -or $b[1] -ne 0x5A) { return $false }");
+            sb.AppendLine("    } catch { return $false }");
+            sb.AppendLine("  }");
+            sb.AppendLine("  try {");
+            sb.AppendLine("    $psi = New-Object System.Diagnostics.ProcessStartInfo");
+            sb.AppendLine("    if ($ext -in @('.cmd','.bat')) { $psi.FileName = 'cmd.exe'; $psi.Arguments = '/c \"\"' + $src + '\" --version\"' }");
+            sb.AppendLine("    elseif ($ext -eq '.ps1') { $psi.FileName = 'powershell.exe'; $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File \"' + $src + '\" --version' }");
+            sb.AppendLine("    else { $psi.FileName = $src; $psi.Arguments = '--version' }");
+            sb.AppendLine("    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true");
+            sb.AppendLine("    $p = [System.Diagnostics.Process]::Start($psi)");
+            sb.AppendLine("    if (-not $p) { return $false }");
+            sb.AppendLine("    $ot = $p.StandardOutput.ReadToEndAsync(); $et = $p.StandardError.ReadToEndAsync()");
+            sb.AppendLine("    if (-not $p.WaitForExit(15000)) { try { $p.Kill() } catch {}; return $true }");
+            sb.AppendLine("    $outText = ($ot.GetAwaiter().GetResult() + ' ' + $et.GetAwaiter().GetResult()).Trim()");
+            sb.AppendLine("    return ($p.ExitCode -eq 0 -or $outText.Length -gt 0)");
+            sb.AppendLine("  } catch { return $false }");
+            sb.AppendLine("}");
             sb.AppendLine("function Invoke-ElevatedInstall([string]$InstallScript) {");
-            sb.AppendLine("  $elevCmd = \"try { $InstallScript } catch { Write-Host `\"Error: `$_`\" -ForegroundColor Red; Read-Host 'Press Enter to close'; exit 1 }\"");
+            sb.AppendLine("  $innerB64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($InstallScript))");
+            sb.AppendLine("  $elevCmd = \"try { `$s = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('$innerB64')); Invoke-Expression `$s } catch { Write-Host `\"Error: `$_`\" -ForegroundColor Red; Read-Host 'Press Enter to close'; exit 1 }\"");
             sb.AppendLine("  $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($elevCmd))");
             sb.AppendLine("  Write-Host 'Requesting Administrator permission (Windows UAC prompt)...' -ForegroundColor Yellow");
             sb.AppendLine("  try {");
@@ -885,14 +1048,25 @@ namespace AgentsPlugin
             sb.AppendLine("}");
             sb.AppendLine("Refresh-AgentPath");
 
-            string installPs = def != null ? def.WindowsInstallPs : "";
-            string displayName = def != null ? def.Name : cmd;
+            string installPs = custom != null ? (custom.InstallPs ?? "") : (def != null ? def.WindowsInstallPs : "");
+            string displayName = custom != null ? custom.Name : (def != null ? def.Name : cmd);
 
-            // Auto-install missing CLI (user scope first; UAC prompt only on real permission errors)
-            sb.AppendLine("if (-not (Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue)) {");
+            // Auto-install missing or corrupted CLI (atomic: pre-clean stale temp/lock, verify health, rollback new broken files)
+            sb.AppendLine("$cliHealthy = Test-AgentCliHealthy '" + EscapePs(cmd) + "'");
+            sb.AppendLine("if (-not $cliHealthy) {");
+            sb.AppendLine("  $existingBroken = Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue");
+            sb.AppendLine("  if ($existingBroken -and $existingBroken.Source) {");
+            sb.AppendLine("    Write-Host \"Found incomplete or broken `" + EscapePs(cmd) + "` at $($existingBroken.Source).\" -ForegroundColor Yellow");
+            sb.AppendLine("    $bFi = Get-Item -LiteralPath $existingBroken.Source -ErrorAction SilentlyContinue");
+            sb.AppendLine("    if ($bFi -and $bFi.Length -eq 0) { Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $existingBroken.Source }");
+            sb.AppendLine("  }");
             if (!string.IsNullOrEmpty(installPs))
             {
+                sb.AppendLine("  $provId = '" + EscapePs(providerId ?? "") + "'");
+                sb.AppendLine("  $prePaths = Get-CliCandidatePaths '" + EscapePs(cmd) + "'");
+                sb.AppendLine("  Clear-StaleCliArtifacts $provId");
                 sb.AppendLine("  Write-Host 'Installing " + EscapePs(displayName) + " CLI (`" + EscapePs(cmd) + "`)...' -ForegroundColor Cyan");
+                sb.AppendLine("  Write-Host 'Large download (~100-250 MB). The vendor installer may stay quiet for 1-3 minutes while downloading. Please keep this window open.' -ForegroundColor DarkGray");
                 sb.AppendLine("  $needElevation = $false");
                 sb.AppendLine("  $installScript = '" + EscapePs(installPs) + "'");
                 sb.AppendLine("  $global:LASTEXITCODE = 0");
@@ -907,21 +1081,31 @@ namespace AgentsPlugin
                 sb.AppendLine("    if ($msg -match 'access|denied|permission|admin|elevat|unauthorized|EACCES|EPERM') { $needElevation = $true }");
                 sb.AppendLine("  }");
                 sb.AppendLine("  Refresh-AgentPath");
-                sb.AppendLine("  if (-not (Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue) -and -not (Test-IsAdmin) -and $needElevation) {");
+                sb.AppendLine("  $cliHealthy = Test-AgentCliHealthy '" + EscapePs(cmd) + "'");
+                sb.AppendLine("  if (-not $cliHealthy -and -not (Test-IsAdmin) -and $needElevation) {");
+                sb.AppendLine("    Clear-StaleCliArtifacts $provId");
                 sb.AppendLine("    Invoke-ElevatedInstall $installScript");
                 sb.AppendLine("    Refresh-AgentPath");
+                sb.AppendLine("    $cliHealthy = Test-AgentCliHealthy '" + EscapePs(cmd) + "'");
                 sb.AppendLine("  }");
-                sb.AppendLine("  if (-not (Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue)) {");
-                sb.AppendLine("    Write-Host '`n" + EscapePs(displayName) + " CLI (`" + EscapePs(cmd) + "`) is still not found on PATH.' -ForegroundColor Yellow");
+                sb.AppendLine("  if (-not $cliHealthy) {");
+                sb.AppendLine("    $postPaths = Get-CliCandidatePaths '" + EscapePs(cmd) + "'");
+                sb.AppendLine("    $rolledBack = 0");
+                sb.AppendLine("    foreach ($np in $postPaths) { if ($prePaths -notcontains $np) { Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $np; $rolledBack++ } }");
+                sb.AppendLine("    Clear-StaleCliArtifacts $provId");
+                sb.AppendLine("    if ($rolledBack -gt 0) { Write-Host 'Rolled back incomplete install files. Nothing half-installed was kept.' -ForegroundColor Yellow }");
+                sb.AppendLine("    Write-Host '`n" + EscapePs(displayName) + " CLI (`" + EscapePs(cmd) + "`) install did not complete cleanly.' -ForegroundColor Yellow");
                 sb.AppendLine("    if (-not (Test-IsAdmin)) {");
-                sb.AppendLine("      $ans = Read-Host 'Retry install as Administrator (Windows UAC prompt)? [y/N]'");
-                sb.AppendLine("      if ($ans -match '^[Yy]') { Invoke-ElevatedInstall $installScript; Refresh-AgentPath }");
+                sb.AppendLine("      $ans = Read-Host 'Retry clean install as Administrator (Windows UAC prompt)? [y/N]'");
+                sb.AppendLine("      if ($ans -match '^[Yy]') { Clear-StaleCliArtifacts $provId; Invoke-ElevatedInstall $installScript; Refresh-AgentPath; $cliHealthy = Test-AgentCliHealthy '" + EscapePs(cmd) + "' }");
                 sb.AppendLine("    }");
+                sb.AppendLine("  } else {");
+                sb.AppendLine("    Write-Host '" + EscapePs(displayName) + " CLI verified and ready.' -ForegroundColor Green");
                 sb.AppendLine("  }");
             }
             sb.AppendLine("}");
 
-            sb.AppendLine("if (Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue) {");
+            sb.AppendLine("if ($cliHealthy) {");
             if (loginMode && def != null && !string.IsNullOrEmpty(def.LoginCmdHint))
             {
                 sb.AppendLine("  Write-Host 'Signing in to " + EscapePs(displayName) + "...' -ForegroundColor Cyan");
@@ -1008,6 +1192,11 @@ namespace AgentsPlugin
             sb.AppendLine("} catch {");
             sb.AppendLine("  Write-Host \"Uninstall error: $_\" -ForegroundColor Yellow");
             sb.AppendLine("}");
+            if (string.Equals(providerId, "codex", StringComparison.OrdinalIgnoreCase))
+                sb.AppendLine("Remove-Item -Force -ErrorAction SilentlyContinue \"$env:USERPROFILE\\.codex\\packages\\standalone\\install.lock\"");
+            else if (string.Equals(providerId, "claude", StringComparison.OrdinalIgnoreCase))
+                sb.AppendLine("if (Test-Path \"$env:USERPROFILE\\.claude\\downloads\") { Get-ChildItem \"$env:USERPROFILE\\.claude\\downloads\" -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @('.exe','.part','.tmp') } | Remove-Item -Force -ErrorAction SilentlyContinue }");
+            sb.AppendLine("$env:PATH = @(\"$env:USERPROFILE\\.local\\bin\", \"$env:APPDATA\\npm\", \"$env:LOCALAPPDATA\\Microsoft\\WinGet\\Links\", \"$env:LOCALAPPDATA\\agy\\bin\", \"$env:USERPROFILE\\.antigravity\\bin\", \"$env:LOCALAPPDATA\\GitHubCopilotCLI\", \"$env:LOCALAPPDATA\\Programs\\OpenCode\", \"$env:LOCALAPPDATA\\Programs\\OpenCode\\bin\", \"$env:USERPROFILE\\.claude\\bin\", \"$env:USERPROFILE\\.codex\\bin\", \"$env:USERPROFILE\\.grok\\bin\", \"$env:LOCALAPPDATA\\cursor-agent\", \"$env:USERPROFILE\\.kimi-code\\bin\", [Environment]::GetEnvironmentVariable('Path','User'), [Environment]::GetEnvironmentVariable('Path','Machine'), $env:PATH) -join ';'");
             sb.AppendLine("$remain = Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue");
             sb.AppendLine("if ($remain -and ($remain.Source -like 'C:\\Program Files*')) {");
             sb.AppendLine("  Write-Host \"Remaining system copy found at $($remain.Source). Requesting Administrator (UAC)...\" -ForegroundColor Yellow");

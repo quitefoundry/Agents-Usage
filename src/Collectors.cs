@@ -151,13 +151,45 @@ namespace AgentsPlugin
             var results = await Task.WhenAll(tasks).ConfigureAwait(false);
             var merged = new List<AgentRecord>();
             var seenLines = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var batch in results)
             {
                 if (batch == null) continue;
                 foreach (var rec in batch)
                 {
                     if (rec != null && rec.Ready && !settings.DisabledProviders.Exists(x => string.Equals(x, rec.Id, StringComparison.OrdinalIgnoreCase)) && seenLines.Add(rec.LineId))
+                    {
                         merged.Add(rec);
+                        if (!string.IsNullOrEmpty(rec.Id)) seenIds.Add(rec.Id);
+                    }
+                }
+            }
+
+            if (settings.CustomAgents != null)
+            {
+                foreach (var ca in settings.CustomAgents)
+                {
+                    if (ca == null || string.IsNullOrWhiteSpace(ca.Id) || string.IsNullOrWhiteSpace(ca.Cmd)) continue;
+                    // Skip fallback card if a drop-in JSON collector already supplies live data for this agent.
+                    if (seenIds.Contains(ca.Id)) continue;
+                    string lineId = "custom:" + ca.Id;
+                    if (!seenLines.Add(lineId)) continue;
+                    if (settings.DisabledProviders.Exists(x => string.Equals(x, lineId, StringComparison.OrdinalIgnoreCase))) continue;
+                    bool installed = Launcher.FindCommand(ca.Cmd) != null;
+                    merged.Add(new AgentRecord
+                    {
+                        Id = lineId,
+                        Name = string.IsNullOrWhiteSpace(ca.Name) ? ca.Cmd : ca.Name,
+                        IconId = "custom:" + (string.IsNullOrWhiteSpace(ca.Name) ? ca.Cmd : ca.Name),
+                        LineId = lineId,
+                        TierLabel = installed ? "CLI" : "",
+                        UsageStatusText = installed ? "No usage collector" : "CLI not installed",
+                        AuthHelpText = installed
+                            ? "Custom CLI (`" + ca.Cmd + "`) ready to launch. Add %LOCALAPPDATA%\\Agents\\usage\\" + ca.Id + ".json to show usage bars."
+                            : "Click the terminal icon to run your install command or install `" + ca.Cmd + "` on PATH.",
+                        HasPromptStats = false,
+                        Ready = true
+                    });
                 }
             }
 
@@ -599,7 +631,8 @@ namespace AgentsPlugin
 
             foreach (var acc in accounts)
             {
-                string home = acc.Id == "primary" ? primaryHome : AppStorage.GetAccountHome("claude", acc.Id);
+                bool isPrimary = IsPrimaryId("claude", acc.Id);
+                string home = isPrimary ? primaryHome : AppStorage.GetAccountHome("claude", acc.Id);
                 string token = acc.ApiKey;
                 string plan = "";
                 string email = acc.Email;
@@ -617,7 +650,7 @@ namespace AgentsPlugin
                         plan = FormatClaudePlan(tier, sub);
                     }
                 }
-                if (string.IsNullOrEmpty(token) && acc.Id == "primary")
+                if (string.IsNullOrEmpty(token) && isPrimary)
                     token = Environment.GetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN") ?? "";
 
                 var rec = new AgentRecord
@@ -625,9 +658,9 @@ namespace AgentsPlugin
                     Id = "claude",
                     Name = "Claude",
                     IconId = "claude",
-                    LineId = accounts.Count > 1 || acc.Id != "primary" ? "claude:" + acc.Id : "claude",
+                    LineId = accounts.Count > 1 || !isPrimary ? "claude:" + acc.Id : "claude",
                     TierLabel = plan,
-                    Ready = !string.IsNullOrEmpty(token) || (acc.Id == "primary" && hasPrimaryProjects),
+                    Ready = !string.IsNullOrEmpty(token) || (isPrimary && hasPrimaryProjects),
                     Account = accounts.Count > 1 || !string.IsNullOrEmpty(acc.Label) ? new AccountEntry
                     {
                         Id = acc.Id,
@@ -635,12 +668,12 @@ namespace AgentsPlugin
                         Email = email,
                         Plan = plan,
                         Active = acc.Active,
-                        Primary = acc.Id == "primary",
+                        Primary = isPrimary,
                         HomeDir = home
                     } : null
                 };
 
-                if (acc.Id == "primary" && hasPrimaryProjects)
+                if (isPrimary && hasPrimaryProjects)
                     ScanClaudeLocalStats(primaryHome, rec);
 
                 if (!string.IsNullOrEmpty(token))
@@ -845,7 +878,7 @@ namespace AgentsPlugin
                     Ready = true,
                     Account = accounts.Count > 1 || !string.IsNullOrEmpty(acc.Label) ? new AccountEntry
                     {
-                        Id = acc.Id, Label = acc.Label, Email = acc.Email, Active = acc.Active, Primary = acc.Id == "primary"
+                        Id = acc.Id, Label = acc.Label, Email = acc.Email, Active = acc.Active, Primary = IsPrimaryId("agy", acc.Id)
                     } : null
                 };
 
@@ -1428,7 +1461,8 @@ namespace AgentsPlugin
             string codexCmd = Launcher.FindCommand("codex");
             foreach (var acc in accounts)
             {
-                string home = acc.Id == "primary" ? primaryHome : AppStorage.GetAccountHome("codex", acc.Id);
+                bool isPrimary = IsPrimaryId("codex", acc.Id);
+                string home = isPrimary ? primaryHome : AppStorage.GetAccountHome("codex", acc.Id);
                 string authPath = Path.Combine(home, "auth.json");
                 bool hasAuth = File.Exists(authPath) || !string.IsNullOrEmpty(acc.ApiKey);
                 var rec = new AgentRecord
@@ -1436,11 +1470,11 @@ namespace AgentsPlugin
                     Id = "codex",
                     Name = "Codex",
                     IconId = "codex",
-                    LineId = accounts.Count > 1 || acc.Id != "primary" ? "codex:" + acc.Id : "codex",
+                    LineId = accounts.Count > 1 || !isPrimary ? "codex:" + acc.Id : "codex",
                     Ready = hasAuth || Directory.Exists(Path.Combine(home, "sessions")),
                     Account = accounts.Count > 1 || !string.IsNullOrEmpty(acc.Label) ? new AccountEntry
                     {
-                        Id = acc.Id, Label = acc.Label, Email = acc.Email, Active = acc.Active, Primary = acc.Id == "primary", HomeDir = home
+                        Id = acc.Id, Label = acc.Label, Email = acc.Email, Active = acc.Active, Primary = isPrimary, HomeDir = home
                     } : null
                 };
 
@@ -1454,7 +1488,7 @@ namespace AgentsPlugin
                 // Scan Codex recent session JSONL files + Pi/OpenCode Codex usage
                 var codexStats = new StatsAccumulator();
                 LocalScanners.ScanCodexSessions(home, codexStats);
-                if (acc.Id == "primary")
+                if (isPrimary)
                 {
                     LocalScanners.ScanPiSessions(p => string.Equals(p, "openai-codex", StringComparison.OrdinalIgnoreCase), codexStats);
                     LocalScanners.ScanOpenCodeDb(p => string.Equals(p, "openai", StringComparison.OrdinalIgnoreCase), codexStats);
@@ -1565,7 +1599,8 @@ namespace AgentsPlugin
                     double used = JsonHelper.Num(w, "usedPercent");
                     if (double.IsNaN(used)) continue;
                     long mins = JsonHelper.Long(w, "windowDurationMins");
-                    string label = mins == 10080 ? "Weekly (7-day)"
+                    string label = mins >= 28L * 24 * 60 ? "Monthly"
+                        : mins == 10080 ? "Weekly (7-day)"
                         : (mins > 0 && mins % 60 == 0) ? (mins / 60) + "h window"
                         : mins > 0 ? mins + "m window"
                         : "Limit";
@@ -2004,12 +2039,80 @@ namespace AgentsPlugin
             return limits;
         }
 
+        private static async Task<Tuple<bool, string>> TryRunCursorAboutAsync(string cursorCmd)
+        {
+            if (string.IsNullOrEmpty(cursorCmd) || !File.Exists(cursorCmd))
+                return Tuple.Create(false, "");
+            try
+            {
+                bool isScript = cursorCmd.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+                    || cursorCmd.EndsWith(".bat", StringComparison.OrdinalIgnoreCase);
+                var psi = new ProcessStartInfo
+                {
+                    FileName = isScript ? "cmd.exe" : cursorCmd,
+                    Arguments = isScript ? "/c \"\"" + cursorCmd + "\" about --format json\"" : "about --format json",
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return Tuple.Create(false, "");
+                    var outTask = p.StandardOutput.ReadToEndAsync();
+                    var errTask = p.StandardError.ReadToEndAsync();
+                    var done = await Task.Run(() => p.WaitForExit(10000)).ConfigureAwait(false);
+                    if (!done)
+                    {
+                        try { p.Kill(); } catch { }
+                        return Tuple.Create(false, "");
+                    }
+                    string stdout = await outTask.ConfigureAwait(false);
+                    await errTask.ConfigureAwait(false);
+                    bool loggedIn = false;
+                    string tier = "";
+                    string trimmed = (stdout ?? "").Trim();
+                    if (trimmed.StartsWith("{"))
+                    {
+                        var jd = JsonHelper.ParseDict(trimmed);
+                        tier = JsonHelper.Str(jd, "subscriptionTier");
+                        string em = JsonHelper.Str(jd, "userEmail");
+                        if (!string.IsNullOrEmpty(em) && em.Contains("@")) loggedIn = true;
+                        if (!string.IsNullOrEmpty(tier)) loggedIn = true;
+                    }
+                    if (!loggedIn && string.IsNullOrEmpty(tier))
+                    {
+                        foreach (var raw in (stdout ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            string line = raw.Trim();
+                            if (line.StartsWith("Subscription Tier", StringComparison.OrdinalIgnoreCase))
+                            {
+                                tier = line.Substring("Subscription Tier".Length).Trim();
+                            }
+                            else if (line.StartsWith("User Email", StringComparison.OrdinalIgnoreCase))
+                            {
+                                string em = line.Substring("User Email".Length).Trim();
+                                if (!string.IsNullOrEmpty(em) && em.Contains("@")) loggedIn = true;
+                            }
+                        }
+                        if (!string.IsNullOrEmpty(tier)) loggedIn = true;
+                    }
+                    return Tuple.Create(loggedIn, tier);
+                }
+            }
+            catch
+            {
+                return Tuple.Create(false, "");
+            }
+        }
+
         private static async Task<List<AgentRecord>> CollectCursorAsync(List<StoredCredential> creds, bool force)
         {
             var list = new List<AgentRecord>();
             string cursorDb = Path.Combine(AppPaths.AppData, "Cursor", "User", "globalStorage", "state.vscdb");
             string cursorAuth = Path.Combine(AppPaths.UserHome, ".config", "cursor", "auth.json");
             if (!File.Exists(cursorAuth)) cursorAuth = Path.Combine(AppPaths.AppData, "cursor", "auth.json");
+            string cursorCmd = Launcher.FindCommand("cursor-agent");
             string token = creds.Count > 0 ? creds[0].ApiKey : (Environment.GetEnvironmentVariable("CURSOR_AUTH_TOKEN") ?? "");
             if (string.IsNullOrEmpty(token) && File.Exists(cursorAuth))
             {
@@ -2018,7 +2121,7 @@ namespace AgentsPlugin
             }
             if (string.IsNullOrEmpty(token))
                 token = LocalScanners.TryReadCursorIdeToken();
-            if (creds.Count == 0 && string.IsNullOrEmpty(token) && !File.Exists(cursorDb)) return list;
+            if (creds.Count == 0 && string.IsNullOrEmpty(token) && !File.Exists(cursorDb) && cursorCmd == null) return list;
 
             var rec = new AgentRecord
             {
@@ -2030,16 +2133,53 @@ namespace AgentsPlugin
                 HasPromptStats = false,
                 Ready = true
             };
+            string cacheKey = "cursor_primary";
+            var cached = AppStorage.LoadCache(cacheKey);
             if (string.IsNullOrEmpty(token))
             {
-                rec.UsageStatusText = "Waiting for auth";
-                rec.AuthHelpText = "Run `cursor-agent login` or paste CURSOR_AUTH_TOKEN.";
+                // Windows Cursor CLI keeps its token in auth.dpapi (os-secret-store).
+                // Query the official `cursor-agent about` command for live login & subscription tier.
+                bool cliFresh = !force && cached != null && (NowMs() - JsonHelper.Long(cached, "fetchedAtMs")) < ProbeMinIntervalMs
+                    && !string.IsNullOrEmpty(JsonHelper.Str(cached, "plan"));
+                if (cliFresh)
+                {
+                    rec.TierLabel = JsonHelper.Str(cached, "plan");
+                    rec.UsageStatusText = string.Equals(rec.TierLabel, "Free", StringComparison.OrdinalIgnoreCase)
+                        ? "Free tier"
+                        : "Signed in (limits need token)";
+                    rec.AuthHelpText = string.Equals(rec.TierLabel, "Free", StringComparison.OrdinalIgnoreCase)
+                        ? "Signed in on Cursor Free tier. Upgrade or set CURSOR_AUTH_TOKEN to show paid quota bars."
+                        : "Cursor CLI stores credentials in Windows secret store. Set CURSOR_AUTH_TOKEN or use Cursor IDE to show quota bars.";
+                }
+                else if (cursorCmd != null)
+                {
+                    var about = await TryRunCursorAboutAsync(cursorCmd).ConfigureAwait(false);
+                    if (about.Item1)
+                    {
+                        rec.TierLabel = string.IsNullOrEmpty(about.Item2) ? "Free" : about.Item2;
+                        SaveLimitsCache(cacheKey, new List<LimitWindow>(), rec.TierLabel);
+                        rec.UsageStatusText = string.Equals(rec.TierLabel, "Free", StringComparison.OrdinalIgnoreCase)
+                            ? "Free tier"
+                            : "Signed in (limits need token)";
+                        rec.AuthHelpText = string.Equals(rec.TierLabel, "Free", StringComparison.OrdinalIgnoreCase)
+                            ? "Signed in on Cursor Free tier. Upgrade or set CURSOR_AUTH_TOKEN to show paid quota bars."
+                            : "Cursor CLI stores credentials in Windows secret store. Set CURSOR_AUTH_TOKEN or use Cursor IDE to show quota bars.";
+                    }
+                    else
+                    {
+                        rec.UsageStatusText = "Waiting for auth";
+                        rec.AuthHelpText = "Run `cursor-agent login` or paste CURSOR_AUTH_TOKEN.";
+                    }
+                }
+                else
+                {
+                    rec.UsageStatusText = "Waiting for auth";
+                    rec.AuthHelpText = "Run `cursor-agent login` or paste CURSOR_AUTH_TOKEN.";
+                }
                 list.Add(rec);
                 return list;
             }
 
-            string cacheKey = "cursor_primary";
-            var cached = AppStorage.LoadCache(cacheKey);
             bool fresh = !force && cached != null && (NowMs() - JsonHelper.Long(cached, "fetchedAtMs")) < ProbeMinIntervalMs;
             if (fresh)
             {
@@ -2067,6 +2207,8 @@ namespace AgentsPlugin
                         if (!string.IsNullOrEmpty(pName)) rec.TierLabel = pName;
                     }
                     var limits = ParseCursorLimits(period, planInfo);
+                    if (string.IsNullOrEmpty(rec.TierLabel) && limits.Count == 0)
+                        rec.TierLabel = "Free";
                     rec.Limits = limits;
                     rec.LimitsFetchedAtMs = NowMs();
                     SaveLimitsCache(cacheKey, limits, rec.TierLabel);
@@ -2183,7 +2325,8 @@ namespace AgentsPlugin
 
             foreach (var acc in accounts)
             {
-                string home = acc.Id == "primary" ? primaryHome : AppStorage.GetAccountHome("grok", acc.Id);
+                bool isPrimary = IsPrimaryId("grok", acc.Id);
+                string home = isPrimary ? primaryHome : AppStorage.GetAccountHome("grok", acc.Id);
                 string token = acc.ApiKey;
                 string refreshTok = "";
                 string expiresAt = "";
@@ -2223,12 +2366,12 @@ namespace AgentsPlugin
                     Id = "grok",
                     Name = "Grok",
                     IconId = "grok",
-                    LineId = accounts.Count > 1 || acc.Id != "primary" ? "grok:" + acc.Id : "grok",
+                    LineId = accounts.Count > 1 || !isPrimary ? "grok:" + acc.Id : "grok",
                     TierLabel = tier,
                     Ready = !string.IsNullOrEmpty(token) || Directory.Exists(Path.Combine(home, "sessions")),
                     Account = accounts.Count > 1 || !string.IsNullOrEmpty(acc.Label) ? new AccountEntry
                     {
-                        Id = acc.Id, Label = acc.Label, Email = acc.Email, Active = acc.Active, Primary = acc.Id == "primary", HomeDir = home
+                        Id = acc.Id, Label = acc.Label, Email = acc.Email, Active = acc.Active, Primary = isPrimary, HomeDir = home
                     } : null
                 };
                 if (!rec.Ready) continue;
@@ -2306,13 +2449,36 @@ namespace AgentsPlugin
                         }
                         if (limits.Count > 0)
                         {
+                            var gCfg = JsonHelper.Dict(credData, "config");
+                            var gPre = gCfg != null ? JsonHelper.Dict(gCfg, "prepaidBalance") : null;
+                            var gCap = gCfg != null ? JsonHelper.Dict(gCfg, "onDemandCap") : null;
+                            double preVal = gPre != null ? JsonHelper.Num(gPre, "val", 0) : 0;
+                            double capVal = gCap != null ? JsonHelper.Num(gCap, "val", 0) : 0;
+                            bool freeUnified = gCfg != null && JsonHelper.Bool(gCfg, "isUnifiedBillingUser") && preVal <= 0 && capVal <= 0;
+                            if (string.IsNullOrEmpty(rec.TierLabel) && freeUnified)
+                                rec.TierLabel = "Free";
                             rec.Limits = limits;
                             rec.LimitsFetchedAtMs = NowMs();
-                            SaveLimitsCache(cacheKey, limits, tier);
+                            SaveLimitsCache(cacheKey, limits, rec.TierLabel);
                         }
                         else if (cached != null)
                         {
                             ApplyCachedLimits(rec, cached, true);
+                        }
+                        else
+                        {
+                            var cfgObj = JsonHelper.Dict(credData, "config");
+                            var prepaidObj = cfgObj != null ? JsonHelper.Dict(cfgObj, "prepaidBalance") : null;
+                            double prepaidVal = prepaidObj != null ? JsonHelper.Num(prepaidObj, "val", 0) : 0;
+                            if (!double.IsNaN(prepaidVal) && prepaidVal > 0)
+                            {
+                                rec.Balance = new BalanceInfo { Remaining = prepaidVal, Funded = prepaidVal, Currency = "USD" };
+                            }
+                            else
+                            {
+                                rec.UsageStatusText = "No active subscription";
+                                rec.AuthHelpText = "Signed in, but no active Grok Build plan or credits were found.";
+                            }
                         }
                     }
                     else if (credResp.Status == 401 || credResp.Status == 403)
@@ -2362,7 +2528,7 @@ namespace AgentsPlugin
                     HasPromptStats = false,
                     Account = accounts.Count > 1 || !string.IsNullOrEmpty(acc.Label) ? new AccountEntry
                     {
-                        Id = acc.Id, Label = acc.Label, Active = acc.Active, Primary = acc.Id == "primary"
+                        Id = acc.Id, Label = acc.Label, Active = acc.Active, Primary = IsPrimaryId("openrouter", acc.Id)
                     } : null
                 };
 
@@ -2376,6 +2542,8 @@ namespace AgentsPlugin
                     {
                         double total = JsonHelper.Num(d, "total_credits", 0);
                         double used = JsonHelper.Num(d, "total_usage", 0);
+                        if (total <= 0)
+                            rec.TierLabel = "Free";
                         rec.Balance = new BalanceInfo
                         {
                             Funded = total,
@@ -2765,6 +2933,15 @@ namespace AgentsPlugin
                 Ready = true
             };
 
+            string cacheKey = "zai_primary";
+            var cached = AppStorage.LoadCache(cacheKey);
+            if (!force && cached != null && (NowMs() - JsonHelper.Long(cached, "fetchedAtMs")) < ProbeMinIntervalMs)
+            {
+                ApplyCachedLimits(rec, cached, false);
+                list.Add(rec);
+                return list;
+            }
+
             var resp = await SendAsync(HttpMethod.Get, "https://api.z.ai/api/monitor/usage/quota/limit",
                 new Dictionary<string, string> { { "Authorization", key }, { "Accept-Language", "en-US,en" } }).ConfigureAwait(false);
             if (resp.Status == 200)
@@ -2773,6 +2950,7 @@ namespace AgentsPlugin
                 long zCode = JsonHelper.Long(body, "code", 200);
                 if (zCode == 401 || zCode == 403 || (body.ContainsKey("success") && !JsonHelper.Bool(body, "success", true)))
                 {
+                    if (cached != null) ApplyCachedLimits(rec, cached, true);
                     rec.UsageStatusText = "Sign-in expired";
                     rec.AuthHelpText = "Z.ai rejected the saved API key.";
                     list.Add(rec);
@@ -2796,12 +2974,19 @@ namespace AgentsPlugin
                         rec.Limits.Add(new LimitWindow { Label = title, Title = title, Percent = Clamp01(pct / 100.0), ResetsAt = resetIso });
                     }
                     rec.LimitsFetchedAtMs = NowMs();
+                    SaveLimitsCache(cacheKey, rec.Limits, rec.TierLabel);
                 }
             }
             else if (resp.Status == 401 || resp.Status == 403)
             {
+                if (cached != null) ApplyCachedLimits(rec, cached, true);
                 rec.UsageStatusText = "Sign-in expired";
                 rec.AuthHelpText = "Z.ai rejected the saved API key.";
+            }
+            else
+            {
+                if (cached != null) ApplyCachedLimits(rec, cached, true);
+                rec.RetryAdvised = resp.TransportError;
             }
             list.Add(rec);
             return list;
@@ -2948,6 +3133,8 @@ namespace AgentsPlugin
                 LineId = "ollama",
                 Ready = true
             };
+            string cacheKey = "ollama_primary";
+            var cached = AppStorage.LoadCache(cacheKey);
             var resp = await SendAsync(HttpMethod.Get, "https://ollama.com/api/balance",
                 new Dictionary<string, string> { { "Authorization", "Bearer " + key } }).ConfigureAwait(false);
             if (resp.Status == 200)
@@ -2977,6 +3164,8 @@ namespace AgentsPlugin
                         rec.Limits.Add(new LimitWindow { Label = "Included credits", Title = "Monthly", Percent = Clamp01((allowUsd - balUsd) / allowUsd) });
                     }
                 }
+                rec.LimitsFetchedAtMs = NowMs();
+                SaveLimitsCache(cacheKey, rec.Limits, rec.TierLabel);
                 var pur = JsonHelper.Dict(p, "purchased");
                 if (pur != null)
                 {
@@ -2987,8 +3176,14 @@ namespace AgentsPlugin
             }
             else if (resp.Status == 401 || resp.Status == 403)
             {
+                if (cached != null) ApplyCachedLimits(rec, cached, true);
                 rec.UsageStatusText = "Sign-in expired";
                 rec.AuthHelpText = "Ollama Cloud rejected the saved API key.";
+            }
+            else
+            {
+                if (cached != null) ApplyCachedLimits(rec, cached, true);
+                rec.RetryAdvised = resp.TransportError;
             }
             list.Add(rec);
             return list;
@@ -3060,13 +3255,17 @@ namespace AgentsPlugin
                 }
                 else
                 {
-                    var resp = await SendAsync(HttpMethod.Get, "https://opencode.ai/zen/go/v1/usage",
-                        new Dictionary<string, string> { { "Authorization", "Bearer " + key }, { "User-Agent", AppInfo.UserAgent } }).ConfigureAwait(false);
+                    var ocHeaders = new Dictionary<string, string> { { "Authorization", "Bearer " + key }, { "User-Agent", AppInfo.UserAgent } };
+                    var resp = await SendAsync(HttpMethod.Get, "https://opencode.ai/inference/go/v1/usage", ocHeaders).ConfigureAwait(false);
+                    if (resp.Status == 404)
+                        resp = await SendAsync(HttpMethod.Get, "https://opencode.ai/zen/go/v1/usage", ocHeaders).ConfigureAwait(false);
                     if (resp.Status == 200)
                     {
                         var limits = ParseOpenCodeUsage(JsonHelper.ParseDict(resp.Body));
                         rec.Limits = limits;
-                        rec.TierLabel = limits.Count > 0 ? "Go" : "";
+                        rec.TierLabel = limits.Count > 0 ? "Go" : "Free";
+                        if (limits.Count == 0 && string.IsNullOrEmpty(rec.UsageStatusText))
+                            rec.UsageStatusText = "Free tier";
                         rec.LimitsFetchedAtMs = NowMs();
                         SaveLimitsCache(cacheKey, limits, rec.TierLabel);
                     }
@@ -3076,7 +3275,13 @@ namespace AgentsPlugin
                         rec.UsageStatusText = "Sign-in expired";
                         rec.AuthHelpText = "OpenCode rejected the saved key.";
                     }
-                    else if (resp.Status != 403)
+                    else if (resp.Status == 403)
+                    {
+                        rec.TierLabel = "Free";
+                        rec.UsageStatusText = "Free tier";
+                        rec.AuthHelpText = "OpenCode Go plan is not active on this key (Free/Zen). Upgrades appear on next refresh.";
+                    }
+                    else
                     {
                         if (cached != null) ApplyCachedLimits(rec, cached, true);
                         rec.RetryAdvised = resp.TransportError;
@@ -3663,7 +3868,7 @@ namespace AgentsPlugin
                     break;
                 }
                 case "opencode-go":
-                    url = "https://opencode.ai/zen/go/v1/usage";
+                    url = "https://opencode.ai/inference/go/v1/usage";
                     headers["Authorization"] = "Bearer " + apiKey;
                     headers["User-Agent"] = AppInfo.UserAgent;
                     break;
@@ -3717,6 +3922,13 @@ namespace AgentsPlugin
         }
 
         // ------------------------------------------------------------ Helpers
+
+        private static bool IsPrimaryId(string providerId, string credId)
+        {
+            return string.IsNullOrEmpty(credId)
+                || string.Equals(credId, "primary", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(credId, providerId + "_primary", StringComparison.OrdinalIgnoreCase);
+        }
 
         private static double Clamp01(double v)
         {

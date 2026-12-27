@@ -30,6 +30,7 @@ namespace AgentsPlugin
         private readonly Action<string, string> _onNotify;
 
         private AppSettings _settings;
+        private bool _hasLoadedOnce;
         private List<AgentRecord> _records = new List<AgentRecord>();
         private List<LocalModelInfo> _localOffers = new List<LocalModelInfo>();
 
@@ -337,11 +338,18 @@ namespace AgentsPlugin
             Top = Math.Max(workTop + margin, workBottom - h - margin);
         }
 
+        public void SeedCachedRecords(List<AgentRecord> records)
+        {
+            if (records == null || records.Count == 0) return;
+            _records = records;
+            RebuildSummaryPhrases();
+        }
+
         public void ShowAtTaskbar(string initialMode = null)
         {
             _settings = AppStorage.LoadSettings();
             if (!string.IsNullOrEmpty(initialMode)) _viewMode = initialMode;
-            else if (_records.Count == 0 && _viewMode == "list") _viewMode = "add";
+            else if (_hasLoadedOnce && _records.Count == 0 && _viewMode == "list") _viewMode = "add";
             else _viewMode = "list";
 
             _confirmDeleteLineId = "";
@@ -358,9 +366,12 @@ namespace AgentsPlugin
 
         public void UpdateData(List<AgentRecord> records, List<LocalModelInfo> localOffers)
         {
+            _hasLoadedOnce = true;
             _records = records ?? new List<AgentRecord>();
             _localOffers = localOffers ?? new List<LocalModelInfo>();
             _settings = AppStorage.LoadSettings();
+            if (!_settings.DemoMode)
+                AppStorage.SaveSnapshot(_records);
             RebuildSummaryPhrases();
 
             bool urgent = IsAnyUrgent(_records);
@@ -624,6 +635,20 @@ namespace AgentsPlugin
 
             _heroIconSlot.Children.Add(Icons.Robot(26, Theme.FgBrush));
 
+            if (_viewMode == "custom")
+            {
+                _heroTitle.Text = "Add custom CLI";
+                _heroMeta.Text = "Launch any CLI agent (optional drop-in usage JSON)";
+                _heroButtons.Children.Add(MakeIconButton(Icons.CloseGlyph(14, Theme.FgBrush), "Back", () =>
+                {
+                    _viewMode = "add";
+                    Render();
+                    PositionNearTaskbar();
+                }));
+                RenderCustomAgentView();
+                return;
+            }
+
             if (_viewMode == "pickAgent" && !string.IsNullOrEmpty(_pendingMakeKind))
             {
                 _heroTitle.Text = "Pick an agent";
@@ -639,7 +664,30 @@ namespace AgentsPlugin
                 return;
             }
 
-            if (_viewMode == "add" || _viewMode == "more" || (_viewMode == "list" && _records.Count == 0))
+            if (_viewMode == "list" && !_hasLoadedOnce && _records.Count == 0)
+            {
+                _heroTitle.Text = "Agents Usage";
+                _heroMeta.Text = "Loading usage...";
+                _bodyStack.Children.Add(new Border
+                {
+                    Background = Theme.CardBrush,
+                    BorderBrush = Theme.BorderSubtleBrush,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(14, 18, 14, 18),
+                    Child = new TextBlock
+                    {
+                        Text = "Checking connected agents...",
+                        FontFamily = Theme.UiFont,
+                        FontSize = 12,
+                        Foreground = Theme.DimBrush,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    }
+                });
+                return;
+            }
+
+            if (_viewMode == "add" || _viewMode == "more" || (_viewMode == "list" && _hasLoadedOnce && _records.Count == 0))
             {
                 _heroTitle.Text = _records.Count == 0 ? "Set up an agent" : "Add an agent";
                 _heroMeta.Text = !string.IsNullOrEmpty(_noticeBanner) ? _noticeBanner : "Subscription, pay-as-you-go, or local";
@@ -883,14 +931,15 @@ namespace AgentsPlugin
             };
 
             bool isDefault = IsLineDefault(rec);
-            bool hasHarness = ProviderCatalog.Find(rec.Id) != null && !string.IsNullOrEmpty(ProviderCatalog.Find(rec.Id).HarnessCmd);
+            bool isCustom = !string.IsNullOrEmpty(rec.Id) && rec.Id.StartsWith("custom:", StringComparison.OrdinalIgnoreCase);
+            bool hasHarness = isCustom || (ProviderCatalog.Find(rec.Id) != null && !string.IsNullOrEmpty(ProviderCatalog.Find(rec.Id).HarnessCmd));
 
-            var removeBtn = MakeSmallActionButton(Icons.TrashOrRemoveGlyph(13, Theme.DimBrush), "Remove / Sign out", () =>
+            var removeBtn = MakeSmallActionButton(Icons.TrashOrRemoveGlyph(13, Theme.DimBrush), "Hide / Remove card (keeps CLI & transcripts)", () =>
             {
-                _confirmDeleteLineId = rec.LineId;
+                _confirmDeleteLineId = (_confirmDeleteLineId == rec.LineId) ? "" : rec.LineId;
                 Render();
             });
-            removeBtn.Visibility = Visibility.Collapsed;
+            removeBtn.Opacity = 0.42;
             actions.Children.Add(removeBtn);
 
             if (hasHarness || rec.LocalModel != null)
@@ -965,7 +1014,7 @@ namespace AgentsPlugin
                 card.MouseEnter += (s, e) =>
                 {
                     card.Background = Theme.SurfaceAltBrush;
-                    removeBtn.Visibility = Visibility.Visible;
+                    removeBtn.Opacity = 1.0;
                     starBtn.Visibility = Visibility.Visible;
                     if (_makesOpenIndex != index) sparklesBtn.Visibility = Visibility.Visible;
                     if (desktopBtn != null) desktopBtn.Visibility = Visibility.Visible;
@@ -974,7 +1023,7 @@ namespace AgentsPlugin
                 card.MouseLeave += (s, e) =>
                 {
                     card.Background = Theme.CardBrush;
-                    removeBtn.Visibility = Visibility.Collapsed;
+                    removeBtn.Opacity = 0.42;
                     starBtn.Visibility = isDefault ? Visibility.Visible : Visibility.Collapsed;
                     sparklesBtn.Visibility = Visibility.Collapsed;
                     if (desktopBtn != null) desktopBtn.Visibility = prefersGui ? Visibility.Visible : Visibility.Collapsed;
@@ -986,12 +1035,12 @@ namespace AgentsPlugin
                 card.MouseEnter += (s, e) =>
                 {
                     card.Background = Theme.SurfaceAltBrush;
-                    removeBtn.Visibility = Visibility.Visible;
+                    removeBtn.Opacity = 1.0;
                 };
                 card.MouseLeave += (s, e) =>
                 {
                     card.Background = Theme.CardBrush;
-                    removeBtn.Visibility = Visibility.Collapsed;
+                    removeBtn.Opacity = 0.42;
                 };
             }
 
@@ -1069,6 +1118,8 @@ namespace AgentsPlugin
             // Inline Confirm Delete Banner
             if (_confirmDeleteLineId == rec.LineId)
             {
+                var delDef = ProviderCatalog.Find(rec.Id);
+                bool canUninst = !_settings.DemoMode && rec.LocalModel == null && delDef != null && Launcher.CanUninstallCli(delDef.ProviderId);
                 var confirmBar = new Border
                 {
                     Background = Theme.TileBgBrush,
@@ -1081,15 +1132,17 @@ namespace AgentsPlugin
                 var cg = new Grid();
                 cg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 cg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                if (canUninst) cg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 cg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 cg.Children.Add(new TextBlock
                 {
-                    Text = "Remove " + rec.Name + "?",
+                    Text = "Hide " + rec.Name + "?",
                     FontFamily = Theme.UiFont,
                     FontSize = 12,
                     Foreground = Theme.FgBrush,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "Removes the card and any saved key for this card. Keeps CLI & transcripts."
                 });
 
                 var yesBtn = MakeTextChip("Remove", Theme.UrgentBrush, () =>
@@ -1097,8 +1150,33 @@ namespace AgentsPlugin
                     _confirmDeleteLineId = "";
                     DeleteLine(rec);
                 });
+                yesBtn.ToolTip = "Remove card & saved credentials (keeps CLI & transcripts)";
                 Grid.SetColumn(yesBtn, 1);
                 cg.Children.Add(yesBtn);
+
+                int cancelCol = 2;
+                if (canUninst)
+                {
+                    var unBtn = MakeTextChip("Uninstall CLI", Theme.DimBrush, () =>
+                    {
+                        var ans = MessageBox.Show(
+                            "Uninstall the `" + delDef.HarnessCmd + "` CLI?\n\nYour conversation history and transcripts will NOT be deleted.",
+                            "Agents Usage — Uninstall CLI",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Question);
+                        if (ans == MessageBoxResult.Yes)
+                        {
+                            _confirmDeleteLineId = "";
+                            Hide();
+                            Launcher.UninstallAgentCli(delDef.ProviderId);
+                        }
+                    });
+                    unBtn.Margin = new Thickness(6, 0, 0, 0);
+                    unBtn.ToolTip = "Uninstall `" + delDef.HarnessCmd + "` CLI (keeps transcripts)";
+                    Grid.SetColumn(unBtn, 2);
+                    cg.Children.Add(unBtn);
+                    cancelCol = 3;
+                }
 
                 var noBtn = MakeTextChip("Cancel", Theme.DimBrush, () =>
                 {
@@ -1106,7 +1184,7 @@ namespace AgentsPlugin
                     Render();
                 });
                 noBtn.Margin = new Thickness(6, 0, 0, 0);
-                Grid.SetColumn(noBtn, 2);
+                Grid.SetColumn(noBtn, cancelCol);
                 cg.Children.Add(noBtn);
 
                 confirmBar.Child = cg;
@@ -1117,6 +1195,11 @@ namespace AgentsPlugin
             if (!string.IsNullOrEmpty(rec.UsageStatusText))
             {
                 bool needsAuth = rec.UsageStatusText == "Sign-in expired" || rec.UsageStatusText == "Waiting for auth";
+                bool infoStatus = rec.UsageStatusText == "Free tier"
+                    || rec.UsageStatusText == "Signed in (limits need token)"
+                    || rec.UsageStatusText == "No active subscription"
+                    || rec.UsageStatusText == "No usage collector"
+                    || rec.UsageStatusText == "CLI not installed";
                 var def = ProviderCatalog.Find(rec.Id);
                 bool cliMissing = def != null && !string.IsNullOrEmpty(def.HarnessCmd) && Launcher.FindCommand(def.HarnessCmd) == null;
                 string linkText = needsAuth
@@ -1128,7 +1211,7 @@ namespace AgentsPlugin
                     Text = linkText,
                     FontFamily = Theme.UiFont,
                     FontSize = 12,
-                    Foreground = needsAuth ? Theme.AccentBrush : Theme.UrgentBrush,
+                    Foreground = needsAuth ? Theme.AccentBrush : (infoStatus ? Theme.DimBrush : Theme.UrgentBrush),
                     TextDecorations = needsAuth ? TextDecorations.Underline : null,
                     Cursor = needsAuth ? Cursors.Hand : Cursors.Arrow,
                     Margin = new Thickness(0, 0, 0, 6),
@@ -1666,7 +1749,9 @@ namespace AgentsPlugin
             {
                 var rec = r;
                 var d = ProviderCatalog.Find(rec.Id);
-                bool hasHarness = (d != null && !string.IsNullOrEmpty(d.HarnessCmd)) || rec.LocalModel != null;
+                bool hasHarness = (d != null && !string.IsNullOrEmpty(d.HarnessCmd))
+                    || rec.LocalModel != null
+                    || (!string.IsNullOrEmpty(rec.Id) && rec.Id.StartsWith("custom:", StringComparison.OrdinalIgnoreCase));
                 if (!hasHarness) continue;
                 string label = rec.Name;
                 if (rec.Account != null && !string.IsNullOrEmpty(rec.Account.Label))
@@ -1725,6 +1810,115 @@ namespace AgentsPlugin
                     }));
                 }
             }
+
+            _bodyStack.Children.Add(MakeDivider());
+            _bodyStack.Children.Add(new TextBlock
+            {
+                Text = "ADD ANY CLI",
+                FontFamily = Theme.UiFont,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.DimBrush,
+                Margin = new Thickness(0, 12, 0, 6)
+            });
+            _bodyStack.Children.Add(MakeListRow(
+                Icons.PlusGlyph(16, Theme.AccentBrush),
+                "Custom CLI (e.g. aider, goose)...",
+                () =>
+                {
+                    _viewMode = "custom";
+                    Render();
+                    PositionNearTaskbar();
+                }));
+        }
+
+        private void RenderCustomAgentView()
+        {
+            _bodyStack.Children.Add(MakeDivider());
+            var stack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 12, 0, 4) };
+
+            Func<string, string, TextBox> addField = (label, placeholder) =>
+            {
+                stack.Children.Add(new TextBlock
+                {
+                    Text = label,
+                    FontFamily = Theme.UiFont,
+                    FontSize = 11.5,
+                    Foreground = Theme.DimBrush,
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
+                var tb = new TextBox
+                {
+                    Text = placeholder,
+                    FontFamily = Theme.UiFont,
+                    FontSize = 12.5,
+                    Foreground = Theme.FgBrush,
+                    Background = Theme.CardBrush,
+                    BorderBrush = Theme.BorderSubtleBrush,
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(9, 6, 9, 6),
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                stack.Children.Add(tb);
+                return tb;
+            };
+
+            var nameBox = addField("Display name", "");
+            var cmdBox = addField("CLI command (on PATH, e.g. aider)", "");
+            var installBox = addField("Install command (optional PowerShell)", "");
+            nameBox.Loaded += (s, e) => nameBox.Focus();
+
+            var errTb = new TextBlock
+            {
+                Text = "",
+                FontFamily = Theme.UiFont,
+                FontSize = 11.5,
+                Foreground = Theme.UrgentBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+
+            var saveBtn = MakeActionPill("Add Agent", true, async () =>
+            {
+                string name = nameBox.Text.Trim();
+                string cmd = cmdBox.Text.Trim();
+                string inst = installBox.Text.Trim();
+                if (string.IsNullOrEmpty(name)) { errTb.Text = "Enter a display name."; return; }
+                if (!Launcher.IsSafeIdentifier(cmd)) { errTb.Text = "Enter a valid CLI command name (letters, numbers, -, _, .)."; return; }
+
+                string slug = new string(cmd.ToLowerInvariant().Where(ch => char.IsLetterOrDigit(ch) || ch == '-' || ch == '_').ToArray());
+                if (string.IsNullOrEmpty(slug)) slug = "agent";
+                if (_settings.CustomAgents == null) _settings.CustomAgents = new List<CustomAgentDef>();
+                if (_settings.CustomAgents.Exists(x => string.Equals(x.Id, slug, StringComparison.OrdinalIgnoreCase)))
+                    slug += "_" + (Collectors.NowMs() % 10000);
+
+                _settings.CustomAgents.Add(new CustomAgentDef { Id = slug, Name = name, Cmd = cmd, InstallPs = inst });
+                _settings.DisabledProviders.RemoveAll(x => string.Equals(x, "custom:" + slug, StringComparison.OrdinalIgnoreCase));
+                AppStorage.SaveSettings(_settings);
+
+                _viewMode = "list";
+                if (_onForceRefresh != null) await _onForceRefresh();
+            });
+            stack.Children.Add(saveBtn);
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Tip: Drop a JSON file at %LOCALAPPDATA%\\Agents\\usage\\<cmd>.json anytime to add custom usage bars.",
+                FontFamily = Theme.UiFont,
+                FontSize = 11,
+                Foreground = Theme.DimBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 10, 0, 0)
+            });
+            stack.Children.Add(errTb);
+            _bodyStack.Children.Add(stack);
+        }
+
+        private static bool HasDedicatedCliInstalled(ProviderDef p)
+        {
+            return p != null
+                && p.IsDeviceOrCliLogin
+                && !string.IsNullOrEmpty(p.HarnessCmd)
+                && Launcher.FindCommand(p.HarnessCmd) != null;
         }
 
         private void RenderChoiceBlock(string heading, List<ProviderDef> items)
@@ -1750,6 +1944,7 @@ namespace AgentsPlugin
             for (int i = 0; i < items.Count; i++)
             {
                 var p = items[i];
+                bool cliInstalled = HasDedicatedCliInstalled(p);
                 var tile = new Border
                 {
                     Background = Brushes.Transparent,
@@ -1757,11 +1952,42 @@ namespace AgentsPlugin
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(6),
                     Padding = new Thickness(4, 10, 4, 10),
-                    Cursor = Cursors.Hand
+                    Cursor = Cursors.Hand,
+                    ToolTip = !string.IsNullOrEmpty(p.MoreTarget)
+                        ? "Show more options"
+                        : (cliInstalled
+                            ? p.HarnessCmd + " CLI installed — click to connect or manage"
+                            : "Click to set up " + p.Name)
                 };
                 var sp = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Center };
-                var iconBox = new Grid { Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center };
-                iconBox.Children.Add(Icons.Provider(!string.IsNullOrEmpty(p.IconId) ? p.IconId : p.ProviderId, 28));
+                var iconBox = new Grid { Width = 36, Height = 32, HorizontalAlignment = HorizontalAlignment.Center };
+                var iconEl = Icons.Provider(!string.IsNullOrEmpty(p.IconId) ? p.IconId : p.ProviderId, 28);
+                iconBox.Children.Add(iconEl);
+                if (cliInstalled)
+                {
+                    var badge = new Border
+                    {
+                        Width = 14,
+                        Height = 14,
+                        CornerRadius = new CornerRadius(7),
+                        Background = Theme.CardBrush,
+                        BorderBrush = Theme.SuccessBrush,
+                        BorderThickness = new Thickness(1),
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        VerticalAlignment = VerticalAlignment.Top,
+                        Margin = new Thickness(0, -3, -2, 0),
+                        Child = new TextBlock
+                        {
+                            Text = "✓",
+                            FontSize = 9,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = Theme.SuccessBrush,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center
+                        }
+                    };
+                    iconBox.Children.Add(badge);
+                }
                 sp.Children.Add(iconBox);
 
                 var lbl = new TextBlock
@@ -1816,10 +2042,13 @@ namespace AgentsPlugin
             foreach (var p in items)
             {
                 var def = p;
+                bool installed = HasDedicatedCliInstalled(def);
                 _bodyStack.Children.Add(MakeListRow(
                     Icons.Provider(!string.IsNullOrEmpty(def.IconId) ? def.IconId : def.ProviderId, 18),
                     def.Name,
-                    () => OnProviderChoiceClicked(def)));
+                    () => OnProviderChoiceClicked(def),
+                    installed ? "✓ Installed" : null,
+                    installed ? Theme.SuccessBrush : null));
             }
         }
 
@@ -2114,6 +2343,36 @@ namespace AgentsPlugin
 
                 stack.Children.Add(cliBtnRow);
 
+                if (cliInstalled && Launcher.CanUninstallCli(def.ProviderId))
+                {
+                    var cliMetaRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+                    cliMetaRow.Children.Add(new TextBlock
+                    {
+                        Text = "✓ " + def.HarnessCmd + " CLI installed",
+                        FontFamily = Theme.UiFont,
+                        FontSize = 11.5,
+                        Foreground = Theme.SuccessBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    string uninstLabel = "Uninstall " + def.HarnessCmd + " CLI";
+                    var uninstBtn = MakeTextChip(uninstLabel, Theme.DimBrush, () =>
+                    {
+                        var ans = MessageBox.Show(
+                            "Uninstall the `" + def.HarnessCmd + "` CLI?\n\nYour conversation history and transcripts will NOT be deleted.",
+                            "Agents Usage — Uninstall CLI",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Question);
+                        if (ans == MessageBoxResult.Yes)
+                        {
+                            Hide();
+                            Launcher.UninstallAgentCli(def.ProviderId);
+                        }
+                    });
+                    uninstBtn.Margin = new Thickness(10, 0, 0, 0);
+                    cliMetaRow.Children.Add(uninstBtn);
+                    stack.Children.Add(cliMetaRow);
+                }
+
                 if (!def.IsApiKeyLogin)
                 {
                     var tokBox = new PasswordBox
@@ -2224,6 +2483,15 @@ namespace AgentsPlugin
         private void DeleteLine(AgentRecord rec)
         {
             if (_settings.DemoMode) return;
+            if (!string.IsNullOrEmpty(rec.Id) && rec.Id.StartsWith("custom:", StringComparison.OrdinalIgnoreCase))
+            {
+                string cId = rec.Id.Substring("custom:".Length);
+                if (_settings.CustomAgents != null)
+                    _settings.CustomAgents.RemoveAll(x => string.Equals(x.Id, cId, StringComparison.OrdinalIgnoreCase));
+                AppStorage.SaveSettings(_settings);
+                if (_onForceRefresh != null) { var t = _onForceRefresh(); }
+                return;
+            }
             if (rec.Account != null)
             {
                 AppStorage.RemoveCredential(rec.Account.Id);
@@ -2231,15 +2499,11 @@ namespace AgentsPlugin
             else
             {
                 var creds = AppStorage.LoadCredentials();
-                bool hadStored = creds.Any(c => string.Equals(c.ProviderId, rec.Id, StringComparison.OrdinalIgnoreCase));
-                if (hadStored)
+                foreach (var c in creds.Where(c => string.Equals(c.ProviderId, rec.Id, StringComparison.OrdinalIgnoreCase)).ToList())
+                    AppStorage.RemoveCredential(c.Id);
+                // Also hide auto-detected local CLIs so removed cards don't reappear on the next refresh.
+                if (!_settings.DisabledProviders.Exists(x => string.Equals(x, rec.Id, StringComparison.OrdinalIgnoreCase)))
                 {
-                    foreach (var c in creds.Where(c => string.Equals(c.ProviderId, rec.Id, StringComparison.OrdinalIgnoreCase)).ToList())
-                        AppStorage.RemoveCredential(c.Id);
-                }
-                else
-                {
-                    if (!_settings.DisabledProviders.Exists(x => string.Equals(x, rec.Id, StringComparison.OrdinalIgnoreCase)))
                     _settings.DisabledProviders.Add(rec.Id);
                     AppStorage.SaveSettings(_settings);
                 }
@@ -2267,7 +2531,7 @@ namespace AgentsPlugin
             if (e.Key == Key.Escape)
             {
                 if (_confirmDeleteLineId != "") { _confirmDeleteLineId = ""; Render(); }
-                else if (_viewMode == "more" || _viewMode == "setup") { _viewMode = "add"; Render(); PositionNearTaskbar(); }
+                else if (_viewMode == "more" || _viewMode == "setup" || _viewMode == "custom") { _viewMode = "add"; Render(); PositionNearTaskbar(); }
                 else if (_viewMode == "add" && _records.Count > 0) { _noticeBanner = ""; _viewMode = "list"; Render(); PositionNearTaskbar(); }
                 else Hide();
                 e.Handled = true;
@@ -2424,7 +2688,7 @@ namespace AgentsPlugin
             return b;
         }
 
-        private Border MakeListRow(UIElement icon, string text, Action onClick)
+        private Border MakeListRow(UIElement icon, string text, Action onClick, string badgeText = null, Brush badgeBrush = null)
         {
             var b = new Border
             {
@@ -2435,7 +2699,11 @@ namespace AgentsPlugin
                 Padding = new Thickness(10, 9, 10, 9),
                 Cursor = Cursors.Hand
             };
-            var sp = new StackPanel { Orientation = Orientation.Horizontal };
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
             var iconBox = new Border { Width = 20, Height = 20, Margin = new Thickness(0, 0, 12, 0), Child = icon };
             var lbl = new TextBlock
             {
@@ -2445,9 +2713,25 @@ namespace AgentsPlugin
                 Foreground = Theme.FgBrush,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            sp.Children.Add(iconBox);
-            sp.Children.Add(lbl);
-            b.Child = sp;
+            Grid.SetColumn(iconBox, 0);
+            Grid.SetColumn(lbl, 1);
+            g.Children.Add(iconBox);
+            g.Children.Add(lbl);
+            if (!string.IsNullOrEmpty(badgeText))
+            {
+                var badge = new TextBlock
+                {
+                    Text = badgeText,
+                    FontFamily = Theme.UiFont,
+                    FontSize = 11,
+                    Foreground = badgeBrush ?? Theme.DimBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(8, 0, 0, 0)
+                };
+                Grid.SetColumn(badge, 2);
+                g.Children.Add(badge);
+            }
+            b.Child = g;
 
             b.MouseEnter += (s, e) => { b.Background = Theme.CardBrush; b.BorderBrush = Theme.BorderSubtleBrush; lbl.Foreground = Theme.AccentBrush; };
             b.MouseLeave += (s, e) => { b.Background = Brushes.Transparent; b.BorderBrush = Brushes.Transparent; lbl.Foreground = Theme.FgBrush; };

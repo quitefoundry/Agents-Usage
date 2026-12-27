@@ -201,8 +201,45 @@ namespace AgentsPlugin
                         CircleAt(19, 12, 2.1, Theme.FgBrush));
 
                 default:
+                    if (!string.IsNullOrEmpty(id) && id.StartsWith("custom:", StringComparison.OrdinalIgnoreCase))
+                        return Monogram(id.Substring("custom:".Length), size);
                     return Robot(size, Theme.FgBrush);
             }
+        }
+
+        public static UIElement Monogram(string name, double size)
+        {
+            string clean = (name ?? "").Trim();
+            string initials = "";
+            var parts = clean.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+                initials = (parts[0].Substring(0, 1) + parts[1].Substring(0, 1)).ToUpperInvariant();
+            else if (clean.Length >= 2)
+                initials = clean.Substring(0, 2).ToUpperInvariant();
+            else if (clean.Length == 1)
+                initials = clean.ToUpperInvariant();
+            else
+                initials = "?";
+
+            return new Border
+            {
+                Width = size,
+                Height = size,
+                CornerRadius = new CornerRadius(Math.Max(4, size * 0.24)),
+                Background = Theme.TileBgBrush,
+                BorderBrush = Theme.BorderSubtleBrush,
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock
+                {
+                    Text = initials,
+                    FontFamily = Theme.UiFont,
+                    FontSize = Math.Max(8, size * 0.42),
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Theme.AccentBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
         }
 
         private static Ellipse CircleAt(double cx, double cy, double r, Brush fill)

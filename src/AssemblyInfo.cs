@@ -8,16 +8,16 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyProduct("Agents Usage")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 quitefoundry")]
 [assembly: ComVisible(false)]
-[assembly: AssemblyVersion("1.0.3.0")]
-[assembly: AssemblyFileVersion("1.0.3.0")]
+[assembly: AssemblyVersion("1.0.4.0")]
+[assembly: AssemblyFileVersion("1.0.4.0")]
 
 namespace AgentsPlugin
 {
     public static class AppInfo
     {
         public const string Name = "Agents Usage";
-        public const string Version = "1.0.3";
-        public const string VersionTag = "v1.0.3";
+        public const string Version = "1.0.4";
+        public const string VersionTag = "v1.0.4";
         public const string RepoOwner = "quitefoundry";
         public const string RepoName = "agents-usage";
         public const string ReleasesUrl = "https://github.com/quitefoundry/agents-usage/releases";
