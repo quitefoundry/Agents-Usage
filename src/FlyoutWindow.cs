@@ -149,7 +149,14 @@ namespace AgentsPlugin
             {
                 if (_latestUpdate != null && _latestUpdate.UpdateAvailable && !UpdateChecker.IsRunningAsMsix())
                 {
-                    var t = UpdateChecker.InstallUpdateWithPromptAsync(_latestUpdate);
+                    var t = UpdateChecker.InstallUpdateWithPromptAsync(_latestUpdate, status =>
+                    {
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            _updateBadge.Text = status;
+                            _updateBadge.Visibility = Visibility.Visible;
+                        }));
+                    });
                 }
                 else
                 {
@@ -273,6 +280,12 @@ namespace AgentsPlugin
                 Render();
                 PositionNearTaskbar();
             }
+        }
+
+        public void SetUpdateStatusText(string status)
+        {
+            _updateBadge.Text = status ?? "";
+            _updateBadge.Visibility = string.IsNullOrEmpty(status) ? Visibility.Collapsed : Visibility.Visible;
         }
 
         public void SetUpdateAvailable(UpdateInfo info)

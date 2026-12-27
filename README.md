@@ -28,7 +28,7 @@ A lightweight, native **Windows 11 taskbar tray app** (`Agents.exe`) for monitor
   - Global exception handlers keep the tray alive and log secret-free summaries (capped at 2 KB) to `%LOCALAPPDATA%\Agents\last-error.txt`.
   - Handles Windows suspend/resume (`4 s` post-wake refresh for Wi-Fi), desktop unlock, and clean shutdown on logoff/reboot.
   - **Start with Windows** toggle in the tray menu is off unless enabled, runs with no admin rights (`HKCU\...\Run`), and auto-heals its path if you move `Agents.exe`.
-- **Built-in Version & 1-Click Updater:** Shows the current version (`v1.0.1`) subtly beside the hero title. Microsoft Store installs auto-update silently through the Store. Standalone GitHub builds check `quitefoundry/agents-usage` once every 24h (or manually from the tray menu) and show a clickable **`· Update vX.Y.Z`** link that downloads `Agents.exe`, verifies its SHA-256 against `SHA256SUMS.txt`, swaps in place, and restarts automatically. Zero telemetry.
+- **Built-in Version & 1-Click Updater:** Shows the current version (`v1.0.2`) subtly beside the hero title. Microsoft Store installs auto-update silently through the Store. Standalone GitHub builds check `quitefoundry/agents-usage` once every 24h (or manually from the tray menu) and show a clickable **`· Update vX.Y.Z`** link that downloads `Agents.exe`, verifies its SHA-256 against `SHA256SUMS.txt`, swaps in place, and restarts automatically. Zero telemetry.
 - **Multi-Account & Launch Mode Parity:**
   - Unlimited accounts per multi-account provider (`claude`, `codex`, `grok`, `agy`, `openrouter`), drag-to-reorder, inline rename, default star (`★`), and isolated `--user-data-dir` desktop profiles for secondary Claude/Codex accounts.
   - Per-account `launch-modes.json` remembers whether each account last launched Desktop GUI or Windows Terminal.
@@ -56,7 +56,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for every provider's exact folders, envir
 
 ## Download, Build & Run
 
-- **Download:** Grab the latest `Agents.exe` (or `AgentsUsage-v1.0.1-win-x64.zip`) and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/quitefoundry/agents-usage/releases). Verify integrity with `Get-FileHash .\Agents.exe -Algorithm SHA256`.
+- **Download:** Grab the latest `Agents.exe` (or `AgentsUsage-v1.0.2-win-x64.zip`) and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/quitefoundry/agents-usage/releases). Verify integrity with `Get-FileHash .\Agents.exe -Algorithm SHA256`.
 - **Or build from source:**
 
 ```powershell

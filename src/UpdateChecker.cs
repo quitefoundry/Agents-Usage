@@ -41,6 +41,7 @@ namespace AgentsPlugin
         private const long MaxSumsBytes = 64 * 1024;
         private const long MaxExeBytes = 25 * 1024 * 1024;
         private static readonly HttpClient Http;
+        private static readonly HttpClient DownloadHttp;
         private static bool? _isMsix;
         private static bool _isUpdating;
 
@@ -68,7 +69,9 @@ namespace AgentsPlugin
         {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)3072;
             var handler = new HttpClientHandler { AllowAutoRedirect = false };
-            Http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
+            Http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+            var dlHandler = new HttpClientHandler { AllowAutoRedirect = false };
+            DownloadHttp = new HttpClient(dlHandler) { Timeout = TimeSpan.FromSeconds(60) };
         }
 
         public static bool IsNewerVersion(string latestTag, string currentVersion)
@@ -153,49 +156,65 @@ namespace AgentsPlugin
 
         private static async Task<byte[]> DownloadBytesSafeAsync(string startUrl, long maxBytes)
         {
-            string url = startUrl;
-            for (int hop = 0; hop < 4; hop++)
+            Exception lastErr = null;
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                if (!IsAllowedDownloadUrl(url))
-                    throw new InvalidOperationException("Blocked unexpected download URL.");
-
-                using (var req = new HttpRequestMessage(HttpMethod.Get, url))
+                try
                 {
-                    req.Headers.TryAddWithoutValidation("User-Agent", AppInfo.UserAgent);
-                    using (var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
+                    string url = startUrl;
+                    for (int hop = 0; hop < 4; hop++)
                     {
-                        int code = (int)resp.StatusCode;
-                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)
-                        {
-                            var loc = resp.Headers.Location;
-                            if (loc == null) throw new InvalidOperationException("Redirect missing Location header.");
-                            url = loc.IsAbsoluteUri ? loc.AbsoluteUri : new Uri(new Uri(url), loc).AbsoluteUri;
-                            continue;
-                        }
-                        if (code != 200)
-                            throw new InvalidOperationException("Download failed (HTTP " + code + ").");
-                        if (resp.Content.Headers.ContentLength.HasValue && resp.Content.Headers.ContentLength.Value > maxBytes)
-                            throw new InvalidOperationException("Download exceeds maximum allowed size.");
+                        if (!IsAllowedDownloadUrl(url))
+                            throw new InvalidOperationException("Blocked unexpected download URL.");
 
-                        using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                        using (var ms = new MemoryStream())
+                        using (var req = new HttpRequestMessage(HttpMethod.Get, url))
                         {
-                            byte[] buf = new byte[16384];
-                            long total = 0;
-                            int read;
-                            while ((read = await src.ReadAsync(buf, 0, buf.Length).ConfigureAwait(false)) > 0)
+                            req.Headers.TryAddWithoutValidation("User-Agent", AppInfo.UserAgent);
+                            using (var resp = await DownloadHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false))
                             {
-                                total += read;
-                                if (total > maxBytes)
-                                    throw new InvalidOperationException("Download exceeded maximum allowed size.");
-                                ms.Write(buf, 0, read);
+                                int code = (int)resp.StatusCode;
+                                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)
+                                {
+                                    var loc = resp.Headers.Location;
+                                    if (loc == null) throw new InvalidOperationException("Redirect missing Location header.");
+                                    url = loc.IsAbsoluteUri ? loc.AbsoluteUri : new Uri(new Uri(url), loc).AbsoluteUri;
+                                    continue;
+                                }
+                                if (code != 200)
+                                    throw new InvalidOperationException("Download failed (HTTP " + code + ").");
+                                if (resp.Content.Headers.ContentLength.HasValue && resp.Content.Headers.ContentLength.Value > maxBytes)
+                                    throw new InvalidOperationException("Download exceeds maximum allowed size.");
+
+                                using (var src = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                                using (var ms = new MemoryStream())
+                                {
+                                    byte[] buf = new byte[16384];
+                                    long total = 0;
+                                    int read;
+                                    while ((read = await src.ReadAsync(buf, 0, buf.Length).ConfigureAwait(false)) > 0)
+                                    {
+                                        total += read;
+                                        if (total > maxBytes)
+                                            throw new InvalidOperationException("Download exceeded maximum allowed size.");
+                                        ms.Write(buf, 0, read);
+                                    }
+                                    return ms.ToArray();
+                                }
                             }
-                            return ms.ToArray();
                         }
                     }
+                    throw new InvalidOperationException("Too many redirects while downloading update.");
+                }
+                catch (TaskCanceledException)
+                {
+                    lastErr = new TimeoutException("Timed out connecting to GitHub Releases. Please try again.");
+                }
+                catch (HttpRequestException ex)
+                {
+                    lastErr = ex;
                 }
             }
-            throw new InvalidOperationException("Too many redirects while downloading update.");
+            throw lastErr ?? new InvalidOperationException("Download failed.");
         }
 
         private static string ExpectedAssetUrl(string version, string fileName)
@@ -204,7 +223,7 @@ namespace AgentsPlugin
             return "https://github.com/" + AppInfo.RepoOwner + "/" + AppInfo.RepoName + "/releases/download/v" + v + "/" + fileName;
         }
 
-        public static async Task InstallUpdateWithPromptAsync(UpdateInfo info)
+        public static async Task InstallUpdateWithPromptAsync(UpdateInfo info, Action<string> onStatus = null)
         {
             if (info == null || !info.UpdateAvailable || IsRunningAsMsix() || _isUpdating) return;
             string releaseUrl = !string.IsNullOrEmpty(info.ReleaseUrl) ? info.ReleaseUrl : AppInfo.ReleasesUrl;
@@ -222,6 +241,7 @@ namespace AgentsPlugin
             string oldExe = currentExe + ".old";
             try
             {
+                if (onStatus != null) onStatus("· Downloading...");
                 string sumsUrl = !string.IsNullOrEmpty(info.SumsDownloadUrl)
                     ? info.SumsDownloadUrl
                     : ExpectedAssetUrl(info.LatestVersion, "SHA256SUMS.txt");
@@ -236,6 +256,7 @@ namespace AgentsPlugin
                     throw new InvalidOperationException("SHA256SUMS.txt did not contain a checksum for Agents.exe.");
 
                 byte[] exeBytes = await DownloadBytesSafeAsync(exeUrl, MaxExeBytes).ConfigureAwait(false);
+                if (onStatus != null) onStatus("· Verifying...");
                 string exeDir = Path.GetDirectoryName(currentExe);
                 tempFile = Path.Combine(exeDir, "Agents.update.tmp");
                 File.WriteAllBytes(tempFile, exeBytes);
@@ -244,6 +265,7 @@ namespace AgentsPlugin
                 if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("SHA-256 verification failed. Update aborted for your safety.");
 
+                if (onStatus != null) onStatus("· Restarting...");
                 if (File.Exists(oldExe))
                     File.Delete(oldExe);
                 File.Move(currentExe, oldExe);
@@ -282,6 +304,7 @@ namespace AgentsPlugin
             catch (Exception ex)
             {
                 try { if (!string.IsNullOrEmpty(tempFile) && File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+                if (onStatus != null) onStatus("· Update v" + info.LatestVersion);
                 var fallback = MessageBox.Show(
                     "Automatic update could not finish:\n" + ex.Message + "\n\nOpen the GitHub Releases page instead?",
                     "Agents Usage — Update",

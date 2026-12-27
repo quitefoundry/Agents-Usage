@@ -576,6 +576,23 @@ namespace AgentsPlugin
                 ContextMenuStrip = menu
             };
 
+            _trayIcon.BalloonTipClicked += (s, e) =>
+            {
+                if (_latestUpdateInfo != null && _latestUpdateInfo.UpdateAvailable && !UpdateChecker.IsRunningAsMsix())
+                {
+                    _flyout.ShowAtTaskbar();
+                    var t = UpdateChecker.InstallUpdateWithPromptAsync(_latestUpdateInfo, status =>
+                    {
+                        if (Application.Current != null)
+                            Application.Current.Dispatcher.BeginInvoke(new Action(() => _flyout.SetUpdateStatusText(status)));
+                    });
+                }
+                else
+                {
+                    _flyout.ShowAtTaskbar();
+                }
+            };
+
             _trayIcon.MouseClick += (s, e) =>
             {
                 if (e.Button == MouseButtons.Left)
@@ -598,6 +615,7 @@ namespace AgentsPlugin
         }
 
         private static string _lastNotifiedVersion = "";
+        private static UpdateInfo _latestUpdateInfo;
 
         private static async Task CheckForUpdatesAsync(bool manual)
         {
@@ -608,13 +626,14 @@ namespace AgentsPlugin
                 if (Application.Current == null) return;
                 Application.Current.Dispatcher.Invoke(() =>
                 {
+                    _latestUpdateInfo = info;
                     if (_flyout != null) _flyout.SetUpdateAvailable(info);
                     if (info.UpdateAvailable && (manual || _lastNotifiedVersion != info.LatestVersion))
                     {
                         _lastNotifiedVersion = info.LatestVersion;
                         ShowBalloon(
                             "Agents Usage v" + info.LatestVersion + " available",
-                            "Open Agents Usage and click 'Update v" + info.LatestVersion + "' to install in one click.",
+                            "Click this notification or 'Update v" + info.LatestVersion + "' to install in one click.",
                             ToolTipIcon.Info);
                     }
                     else if (manual && !info.UpdateAvailable)
