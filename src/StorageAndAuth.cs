@@ -607,10 +607,19 @@ namespace AgentsPlugin
             addDirs(Path.Combine(AppPaths.AppData, "npm"));
             addDirs(Path.Combine(AppPaths.LocalAppData, "Microsoft", "WinGet", "Links"));
             addDirs(Path.Combine(AppPaths.UserHome, ".claude", "bin"));
+            addDirs(Path.Combine(AppPaths.UserHome, ".codex", "bin"));
             addDirs(Path.Combine(AppPaths.UserHome, ".antigravity", "bin"));
+            addDirs(Path.Combine(AppPaths.LocalAppData, "agy", "bin"));
             addDirs(Path.Combine(AppPaths.LocalAppData, "Programs", "antigravity", "bin"));
             addDirs(Path.Combine(AppPaths.LocalAppData, "Programs", "antigravity", "resources", "app", "bin"));
+            addDirs(Path.Combine(AppPaths.LocalAppData, "Programs", "OpenCode"));
+            addDirs(Path.Combine(AppPaths.LocalAppData, "Programs", "OpenCode", "bin"));
+            addDirs(Path.Combine(AppPaths.LocalAppData, "cursor-agent"));
             addDirs(Path.Combine(AppPaths.LocalAppData, "GitHubCopilotCLI"));
+            addDirs(Path.Combine(AppPaths.UserHome, ".kimi-code", "bin"));
+            addDirs(Path.Combine(AppPaths.UserHome, ".cargo", "bin"));
+            addDirs(Path.Combine(AppPaths.UserHome, ".bun", "bin"));
+            addDirs(@"C:\Program Files\nodejs");
 
             return dirs;
         }
@@ -852,7 +861,7 @@ namespace AgentsPlugin
             sb.AppendLine("function Refresh-AgentPath {");
             sb.AppendLine("  $machine = [Environment]::GetEnvironmentVariable('Path','Machine')");
             sb.AppendLine("  $user = [Environment]::GetEnvironmentVariable('Path','User')");
-            sb.AppendLine("  $extra = @(\"$env:USERPROFILE\\.local\\bin\", \"$env:APPDATA\\npm\", \"$env:LOCALAPPDATA\\Microsoft\\WinGet\\Links\") -join ';'");
+            sb.AppendLine("  $extra = @(\"$env:USERPROFILE\\.local\\bin\", \"$env:APPDATA\\npm\", \"$env:LOCALAPPDATA\\Microsoft\\WinGet\\Links\", \"$env:LOCALAPPDATA\\agy\\bin\", \"$env:LOCALAPPDATA\\GitHubCopilotCLI\", \"$env:USERPROFILE\\.claude\\bin\", \"$env:USERPROFILE\\.codex\\bin\", \"$env:LOCALAPPDATA\\cursor-agent\", \"$env:USERPROFILE\\.kimi-code\\bin\", \"C:\\Program Files\\nodejs\") -join ';'");
             sb.AppendLine("  $env:PATH = \"$extra;$user;$machine;$env:PATH\"");
             sb.AppendLine("}");
             sb.AppendLine("function Test-IsAdmin {");
@@ -879,30 +888,35 @@ namespace AgentsPlugin
             string installPs = def != null ? def.WindowsInstallPs : "";
             string displayName = def != null ? def.Name : cmd;
 
-            // Auto-install missing CLI with automatic UAC elevation fallback for non-admin accounts
+            // Auto-install missing CLI (user scope first; UAC prompt only on real permission errors)
             sb.AppendLine("if (-not (Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue)) {");
             if (!string.IsNullOrEmpty(installPs))
             {
                 sb.AppendLine("  Write-Host 'Installing " + EscapePs(displayName) + " CLI (`" + EscapePs(cmd) + "`)...' -ForegroundColor Cyan");
                 sb.AppendLine("  $needElevation = $false");
                 sb.AppendLine("  $installScript = '" + EscapePs(installPs) + "'");
+                sb.AppendLine("  $global:LASTEXITCODE = 0");
                 sb.AppendLine("  try {");
                 sb.AppendLine("    Invoke-Expression $installScript");
-                sb.AppendLine("    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { $needElevation = $true }");
+                sb.AppendLine("    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {");
+                sb.AppendLine("      Write-Host \"Installer exited with code $LASTEXITCODE.\" -ForegroundColor Yellow");
+                sb.AppendLine("    }");
                 sb.AppendLine("  } catch {");
                 sb.AppendLine("    $msg = \"$($_)\"");
                 sb.AppendLine("    Write-Host \"Install error: $msg\" -ForegroundColor Yellow");
                 sb.AppendLine("    if ($msg -match 'access|denied|permission|admin|elevat|unauthorized|EACCES|EPERM') { $needElevation = $true }");
                 sb.AppendLine("  }");
                 sb.AppendLine("  Refresh-AgentPath");
-                sb.AppendLine("  if (-not (Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue) -and -not (Test-IsAdmin)) {");
-                sb.AppendLine("    if ($needElevation) {");
-                sb.AppendLine("      Invoke-ElevatedInstall $installScript");
-                sb.AppendLine("    } else {");
-                sb.AppendLine("      $ans = Read-Host 'CLI still not found. Retry install as Administrator (UAC prompt)? [Y/n]'");
-                sb.AppendLine("      if ($ans -eq '' -or $ans -match '^[Yy]') { Invoke-ElevatedInstall $installScript }");
-                sb.AppendLine("    }");
+                sb.AppendLine("  if (-not (Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue) -and -not (Test-IsAdmin) -and $needElevation) {");
+                sb.AppendLine("    Invoke-ElevatedInstall $installScript");
                 sb.AppendLine("    Refresh-AgentPath");
+                sb.AppendLine("  }");
+                sb.AppendLine("  if (-not (Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue)) {");
+                sb.AppendLine("    Write-Host '`n" + EscapePs(displayName) + " CLI (`" + EscapePs(cmd) + "`) is still not found on PATH.' -ForegroundColor Yellow");
+                sb.AppendLine("    if (-not (Test-IsAdmin)) {");
+                sb.AppendLine("      $ans = Read-Host 'Retry install as Administrator (Windows UAC prompt)? [y/N]'");
+                sb.AppendLine("      if ($ans -match '^[Yy]') { Invoke-ElevatedInstall $installScript; Refresh-AgentPath }");
+                sb.AppendLine("    }");
                 sb.AppendLine("  }");
             }
             sb.AppendLine("}");
@@ -929,7 +943,7 @@ namespace AgentsPlugin
             string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(sb.ToString()));
             string wt = FindCommand("wt");
             string shell = FindCommand("pwsh") ?? "powershell.exe";
-            string psArgs = "-NoLogo -NoExit -EncodedCommand " + encoded;
+            string psArgs = "-NoLogo -NoExit -ExecutionPolicy Bypass -EncodedCommand " + encoded;
 
             try
             {
@@ -964,6 +978,57 @@ namespace AgentsPlugin
                         WorkingDirectory = WorkDir,
                         UseShellExecute = true
                     })) { }
+                }
+            }
+            catch { }
+        }
+
+        public static bool CanUninstallCli(string providerId)
+        {
+            var def = ProviderCatalog.Find(providerId);
+            if (def == null || string.IsNullOrEmpty(def.HarnessCmd) || string.IsNullOrEmpty(def.WindowsUninstallPs))
+                return false;
+            return FindCommand(def.HarnessCmd) != null;
+        }
+
+        public static void UninstallAgentCli(string providerId)
+        {
+            var def = ProviderCatalog.Find(providerId);
+            if (def == null || string.IsNullOrEmpty(def.HarnessCmd) || string.IsNullOrEmpty(def.WindowsUninstallPs))
+                return;
+            string cmd = IsSafeIdentifier(def.HarnessCmd) ? def.HarnessCmd : "";
+            if (string.IsNullOrEmpty(cmd)) return;
+
+            var sb = new StringBuilder();
+            sb.AppendLine("$ErrorActionPreference = 'Continue'");
+            sb.AppendLine("Write-Host 'Uninstalling " + EscapePs(def.Name) + " CLI (`" + EscapePs(cmd) + "`)...' -ForegroundColor Cyan");
+            sb.AppendLine("Write-Host 'Note: Your conversation history and transcripts are NOT deleted.' -ForegroundColor DarkGray");
+            sb.AppendLine("try {");
+            sb.AppendLine("  " + def.WindowsUninstallPs);
+            sb.AppendLine("} catch {");
+            sb.AppendLine("  Write-Host \"Uninstall error: $_\" -ForegroundColor Yellow");
+            sb.AppendLine("}");
+            sb.AppendLine("$remain = Get-Command '" + EscapePs(cmd) + "' -ErrorAction SilentlyContinue");
+            sb.AppendLine("if ($remain -and ($remain.Source -like 'C:\\Program Files*')) {");
+            sb.AppendLine("  Write-Host \"Remaining system copy found at $($remain.Source). Requesting Administrator (UAC)...\" -ForegroundColor Yellow");
+            sb.AppendLine("  $elev = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('" + EscapePs(def.WindowsUninstallPs) + "'))");
+            sb.AppendLine("  try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -ArgumentList '-NoLogo','-ExecutionPolicy','Bypass','-EncodedCommand',$elev } catch { Write-Host 'Cancelled.' -ForegroundColor Yellow }");
+            sb.AppendLine("}");
+            sb.AppendLine("Write-Host 'Done. You can close this window.' -ForegroundColor Green");
+
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(sb.ToString()));
+            string wt = FindCommand("wt");
+            string shell = FindCommand("pwsh") ?? "powershell.exe";
+            string psArgs = "-NoLogo -NoExit -ExecutionPolicy Bypass -EncodedCommand " + encoded;
+            try
+            {
+                if (wt != null)
+                {
+                    using (Process.Start(new ProcessStartInfo { FileName = wt, Arguments = "\"" + shell + "\" " + psArgs, UseShellExecute = true })) { }
+                }
+                else
+                {
+                    using (Process.Start(new ProcessStartInfo { FileName = shell, Arguments = psArgs, UseShellExecute = true })) { }
                 }
             }
             catch { }

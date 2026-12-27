@@ -42,6 +42,7 @@ namespace AgentsPlugin
         private int _makesOpenIndex = -1;
         private int _selectedIndex = -1;
         private string _noticeBanner = "";
+        private string _pendingMakeKind = "";
 
         private readonly List<string> _summaryPhrases = new List<string>();
         private int _phraseIdx;
@@ -623,6 +624,21 @@ namespace AgentsPlugin
 
             _heroIconSlot.Children.Add(Icons.Robot(26, Theme.FgBrush));
 
+            if (_viewMode == "pickAgent" && !string.IsNullOrEmpty(_pendingMakeKind))
+            {
+                _heroTitle.Text = "Pick an agent";
+                _heroMeta.Text = "Star an agent to make it your default";
+                _heroButtons.Children.Add(MakeIconButton(Icons.CloseGlyph(14, Theme.FgBrush), "Back to Agents Usage", () =>
+                {
+                    _pendingMakeKind = "";
+                    _viewMode = "list";
+                    Render();
+                    PositionNearTaskbar();
+                }));
+                RenderPickAgentView();
+                return;
+            }
+
             if (_viewMode == "add" || _viewMode == "more" || (_viewMode == "list" && _records.Count == 0))
             {
                 _heroTitle.Text = _records.Count == 0 ? "Set up an agent" : "Add an agent";
@@ -982,6 +998,73 @@ namespace AgentsPlugin
             Grid.SetColumn(actions, 2);
             head.Children.Add(actions);
             section.Children.Add(head);
+
+            // Right-click card menu for secondary actions (re-auth, clear stale token, uninstall CLI)
+            if (!_settings.DemoMode && rec.LocalModel == null)
+            {
+                var cardMenu = new ContextMenu();
+                var refreshOne = new MenuItem { Header = "Refresh usage" };
+                refreshOne.Click += (s, e) => { if (_onForceRefresh != null) { var t = _onForceRefresh(); } };
+                cardMenu.Items.Add(refreshOne);
+
+                var cDef = ProviderCatalog.Find(rec.Id);
+                if (cDef != null && cDef.IsDeviceOrCliLogin)
+                {
+                    var reauthItem = new MenuItem { Header = "Sign in again (" + cDef.Name + ")" };
+                    reauthItem.Click += (s, e) =>
+                    {
+                        _setupProvider = cDef;
+                        _setupReauth = true;
+                        _viewMode = "setup";
+                        Render();
+                        PositionNearTaskbar();
+                    };
+                    cardMenu.Items.Add(reauthItem);
+                }
+
+                var storedMatch = AppStorage.LoadCredentials().FirstOrDefault(c =>
+                    string.Equals(c.ProviderId, rec.Id, StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrEmpty(c.ApiKey) &&
+                    (rec.Account == null || string.Equals(c.Id, rec.Account.Id, StringComparison.OrdinalIgnoreCase)));
+                if (storedMatch != null && cDef != null && cDef.IsDeviceOrCliLogin)
+                {
+                    var clearTokItem = new MenuItem { Header = "Clear saved token (use local CLI)" };
+                    clearTokItem.Click += (s, e) =>
+                    {
+                        storedMatch.ApiKey = "";
+                        AppStorage.AddOrUpdateCredential(storedMatch);
+                        if (_onForceRefresh != null) { var t = _onForceRefresh(); }
+                    };
+                    cardMenu.Items.Add(clearTokItem);
+                }
+
+                if (cDef != null && Launcher.CanUninstallCli(cDef.ProviderId))
+                {
+                    cardMenu.Items.Add(new Separator());
+                    string note = cDef.HarnessCmd == "opencode" ? " (shared with OpenCode providers)" : "";
+                    var uninstItem = new MenuItem { Header = "Uninstall " + cDef.HarnessCmd + " CLI" + note + "..." };
+                    uninstItem.Click += (s, e) =>
+                    {
+                        var ans = MessageBox.Show(
+                            "Uninstall the `" + cDef.HarnessCmd + "` CLI?\n\nYour conversation history and transcripts will NOT be deleted.",
+                            "Agents Usage — Uninstall CLI",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Question);
+                        if (ans == MessageBoxResult.Yes)
+                        {
+                            Hide();
+                            Launcher.UninstallAgentCli(cDef.ProviderId);
+                        }
+                    };
+                    cardMenu.Items.Add(uninstItem);
+                }
+
+                cardMenu.Items.Add(new Separator());
+                var rmItem = new MenuItem { Header = "Remove " + rec.Name };
+                rmItem.Click += (s, e) => DeleteLine(rec);
+                cardMenu.Items.Add(rmItem);
+                card.ContextMenu = cardMenu;
+            }
 
             // Inline Confirm Delete Banner
             if (_confirmDeleteLineId == rec.LineId)
@@ -1541,19 +1624,65 @@ namespace AgentsPlugin
                 {
                     Hide();
                 }
+                else if (_records.Any(r =>
+                {
+                    var d = ProviderCatalog.Find(r.Id);
+                    return (d != null && !string.IsNullOrEmpty(d.HarnessCmd)) || r.LocalModel != null;
+                }))
+                {
+                    _pendingMakeKind = kind;
+                    _viewMode = "pickAgent";
+                    Render();
+                    PositionNearTaskbar();
+                }
                 else
                 {
-                    _noticeBanner = "Prompt copied — choose an agent to start";
+                    _noticeBanner = "Prompt copied. Add an agent to start.";
                     _viewMode = "add";
                     Render();
                     PositionNearTaskbar();
-                    if (_onNotify != null) _onNotify("Agents Usage", "Prompt copied to clipboard. Choose an agent to start.");
                 }
             };
 
             Grid.SetColumn(border, col);
             Grid.SetRow(border, row);
             grid.Children.Add(border);
+        }
+
+        private void RenderPickAgentView()
+        {
+            _bodyStack.Children.Add(MakeDivider());
+            _bodyStack.Children.Add(new TextBlock
+            {
+                Text = "CHOOSE AN AGENT FOR YOUR " + (_pendingMakeKind ?? "PROJECT").ToUpperInvariant(),
+                FontFamily = Theme.UiFont,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.DimBrush,
+                Margin = new Thickness(0, 12, 0, 8)
+            });
+
+            foreach (var r in _records)
+            {
+                var rec = r;
+                var d = ProviderCatalog.Find(rec.Id);
+                bool hasHarness = (d != null && !string.IsNullOrEmpty(d.HarnessCmd)) || rec.LocalModel != null;
+                if (!hasHarness) continue;
+                string label = rec.Name;
+                if (rec.Account != null && !string.IsNullOrEmpty(rec.Account.Label))
+                    label += " (" + rec.Account.Label + ")";
+                _bodyStack.Children.Add(MakeListRow(
+                    Icons.Provider(!string.IsNullOrEmpty(rec.IconId) ? rec.IconId : rec.Id, 18),
+                    label,
+                    () =>
+                    {
+                        string k = _pendingMakeKind;
+                        _pendingMakeKind = "";
+                        _viewMode = "list";
+                        Hide();
+                        Launcher.LaunchMakePrompt(k, rec.Id, rec.Account, rec.LocalModel != null ? rec.LocalModel.Target : null);
+                    }));
+            }
         }
 
         // ------------------------------------------------------------ Add & More & Setup Views
@@ -1803,48 +1932,59 @@ namespace AgentsPlugin
                 }
 
                 var btnRow = new StackPanel { Orientation = Orientation.Horizontal };
+                bool verifyingKey = false;
                 var saveBtn = MakeActionPill("Verify & Connect", true, async () =>
                 {
+                    if (verifyingKey) return;
                     string key = keyBox.Password.Trim();
                     string mgmt = mgmtBox != null ? mgmtBox.Password.Trim() : "";
                     string label = labelBox != null ? labelBox.Text.Trim() : "";
+                    verifyingKey = true;
                     statusText.Foreground = Theme.DimBrush;
                     statusText.Text = "Verifying key...";
 
-                    string checkId = string.IsNullOrEmpty(def.SignsInAs) ? def.ProviderId : def.SignsInAs;
-                    var res = await Collectors.ValidateApiKeyAsync(checkId, key);
-                    if (!res.Item1)
+                    try
                     {
-                        statusText.Foreground = Theme.UrgentBrush;
-                        statusText.Text = res.Item2;
-                        return;
-                    }
+                        string checkId = def.ProviderId == "opencode-go"
+                            ? "opencode-go"
+                            : (string.IsNullOrEmpty(def.SignsInAs) ? def.ProviderId : def.SignsInAs);
+                        var res = await Collectors.ValidateApiKeyAsync(checkId, key);
+                        if (!res.Item1)
+                        {
+                            statusText.Foreground = Theme.UrgentBrush;
+                            statusText.Text = res.Item2;
+                            return;
+                        }
 
-                    string credId = def.SupportsMultiAccount && !string.IsNullOrEmpty(label)
-                        ? def.ProviderId + "_" + label.ToLowerInvariant().Replace(" ", "_") + "_" + (Collectors.NowMs() % 10000)
-                        : def.ProviderId + "_primary";
+                        string credId = def.SupportsMultiAccount && !string.IsNullOrEmpty(label)
+                            ? def.ProviderId + "_" + label.ToLowerInvariant().Replace(" ", "_") + "_" + (Collectors.NowMs() % 10000)
+                            : def.ProviderId + "_primary";
 
-                    AppStorage.AddOrUpdateCredential(new StoredCredential
-                    {
-                        Id = credId,
-                        ProviderId = def.ProviderId,
-                        Label = label,
-                        ApiKey = key,
-                        ManagementKey = mgmt,
-                        Active = true,
-                        AddedAtMs = Collectors.NowMs()
-                    });
+                        AppStorage.AddOrUpdateCredential(new StoredCredential
+                        {
+                            Id = credId,
+                            ProviderId = def.ProviderId,
+                            Label = label,
+                            ApiKey = key,
+                            ManagementKey = mgmt,
+                            Active = true,
+                            AddedAtMs = Collectors.NowMs()
+                        });
 
-                    if (string.IsNullOrEmpty(_settings.DefaultAgent) && !string.IsNullOrEmpty(def.HarnessCmd))
-                    {
-                        _settings.DefaultAgent = def.HarnessCmd;
+                        _settings.DisabledProviders.RemoveAll(x => string.Equals(x, def.ProviderId, StringComparison.OrdinalIgnoreCase));
+                        if (string.IsNullOrEmpty(_settings.DefaultAgent) && !string.IsNullOrEmpty(def.HarnessCmd))
+                            _settings.DefaultAgent = def.HarnessCmd;
                         AppStorage.SaveSettings(_settings);
-                    }
 
-                    _noticeBanner = "";
-                    _viewMode = "list";
-                    if (_onNotify != null) _onNotify(def.Name + " connected", "Ready to track usage and launch.");
-                    if (_onForceRefresh != null) await _onForceRefresh();
+                        _noticeBanner = "";
+                        _viewMode = "list";
+                        if (_onNotify != null) _onNotify(def.Name + " connected", res.Item2);
+                        if (_onForceRefresh != null) await _onForceRefresh();
+                    }
+                    finally
+                    {
+                        verifyingKey = false;
+                    }
                 });
                 btnRow.Children.Add(saveBtn);
 
@@ -1860,6 +2000,7 @@ namespace AgentsPlugin
             if (def.IsDeviceOrCliLogin)
             {
                 bool cliInstalled = !string.IsNullOrEmpty(def.HarnessCmd) && Launcher.FindCommand(def.HarnessCmd) != null;
+                bool hasLocalAuth = !_setupReauth && Collectors.HasExistingLocalAuth(def.ProviderId);
 
                 if (def.IsApiKeyLogin)
                 {
@@ -1874,28 +2015,58 @@ namespace AgentsPlugin
                 }
                 else
                 {
-                    string hint = cliInstalled
-                        ? "Launch `" + def.LoginCmdHint + "` in Windows Terminal to authenticate via your browser."
-                        : def.Name + " CLI (`" + def.HarnessCmd + "`) is not installed yet. Clicking below will install it automatically and start sign-in.";
+                    string hint = hasLocalAuth
+                        ? "Existing local " + def.Name + " sign-in detected — no browser login needed."
+                        : cliInstalled
+                            ? "Launch `" + def.LoginCmdHint + "` in Windows Terminal to authenticate via your browser."
+                            : def.Name + " CLI (`" + def.HarnessCmd + "`) is not installed yet. Clicking below installs it (user-scope first) and starts sign-in.";
                     stack.Children.Add(new TextBlock
                     {
                         Text = hint,
                         FontFamily = Theme.UiFont,
                         FontSize = 12,
-                        Foreground = Theme.DimBrush,
+                        Foreground = hasLocalAuth ? Theme.SuccessBrush : Theme.DimBrush,
                         TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(0, 0, 0, 10)
                     });
                 }
 
-                string primaryBtnText = cliInstalled ? "Sign in in Terminal" : "Install CLI & Sign in";
+                string primaryBtnText = hasLocalAuth
+                    ? "Use Existing Sign-In"
+                    : (cliInstalled ? "Sign in in Terminal" : "Install CLI & Sign in");
                 var cliBtnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
-                var loginBtn = MakeActionPill(primaryBtnText, !def.IsApiKeyLogin, () =>
+
+                if (hasLocalAuth && !def.IsApiKeyLogin)
+                {
+                    var useExistingBtn = MakeActionPill("Use Existing Sign-In", true, async () =>
+                    {
+                        _settings.DisabledProviders.RemoveAll(x => string.Equals(x, def.ProviderId, StringComparison.OrdinalIgnoreCase));
+                        AppStorage.SaveSettings(_settings);
+                        // Clear any stale pasted token on primary so local CLI / auth file is used cleanly
+                        var existing = AppStorage.LoadCredentials().FirstOrDefault(c =>
+                            string.Equals(c.ProviderId, def.ProviderId, StringComparison.OrdinalIgnoreCase) &&
+                            (c.Id == "primary" || c.Id == def.ProviderId + "_primary"));
+                        if (existing != null && !string.IsNullOrEmpty(existing.ApiKey))
+                        {
+                            existing.ApiKey = "";
+                            AppStorage.AddOrUpdateCredential(existing);
+                        }
+                        _noticeBanner = "";
+                        _viewMode = "list";
+                        if (_onForceRefresh != null) await _onForceRefresh();
+                    });
+                    cliBtnRow.Children.Add(useExistingBtn);
+                }
+
+                var loginBtn = MakeActionPill(
+                    hasLocalAuth ? (cliInstalled ? "Sign in again" : "Install CLI") : primaryBtnText,
+                    !def.IsApiKeyLogin && !hasLocalAuth,
+                    () =>
                 {
                     string label = labelBox != null ? labelBox.Text.Trim() : "";
                     string credId = def.SupportsMultiAccount && !string.IsNullOrEmpty(label)
-                        ? label.ToLowerInvariant().Replace(" ", "_")
-                        : "primary";
+                        ? def.ProviderId + "_" + label.ToLowerInvariant().Replace(" ", "_")
+                        : def.ProviderId + "_primary";
 
                     var cred = new StoredCredential
                     {
@@ -1906,13 +2077,18 @@ namespace AgentsPlugin
                         AddedAtMs = Collectors.NowMs()
                     };
                     AppStorage.AddOrUpdateCredential(cred);
+                    _settings.DisabledProviders.RemoveAll(x => string.Equals(x, def.ProviderId, StringComparison.OrdinalIgnoreCase));
+                    AppStorage.SaveSettings(_settings);
 
-                    string home = credId == "primary" ? null : AppStorage.GetAccountHome(def.ProviderId, credId);
+                    bool isPrimary = credId == "primary" || credId == def.ProviderId + "_primary";
+                    string home = isPrimary ? null : AppStorage.GetAccountHome(def.ProviderId, credId);
                     var acct = home != null ? new AccountEntry { Id = credId, Label = label, HomeDir = home } : null;
                     _noticeBanner = "";
                     Hide();
                     Launcher.LaunchAgentTerminal(def.ProviderId, acct, null, null, true);
                 });
+                if (hasLocalAuth && !def.IsApiKeyLogin)
+                    loginBtn.Margin = new Thickness(8, 0, 0, 0);
                 cliBtnRow.Children.Add(loginBtn);
 
                 if (def.SupportsMultiAccount)
@@ -1960,8 +2136,10 @@ namespace AgentsPlugin
                         Margin = new Thickness(0, 2, 0, 4)
                     });
                     stack.Children.Add(tokBox);
+                    bool savingTok = false;
                     stack.Children.Add(MakeActionPill("Save Token", false, async () =>
                     {
+                        if (savingTok) return;
                         string tok = tokBox.Password.Trim();
                         if (string.IsNullOrEmpty(tok))
                         {
@@ -1969,21 +2147,40 @@ namespace AgentsPlugin
                             statusText.Text = "Paste a token or click '" + primaryBtnText + "'.";
                             return;
                         }
-                        string label = labelBox != null ? labelBox.Text.Trim() : "";
-                        string credId = def.SupportsMultiAccount && !string.IsNullOrEmpty(label)
-                            ? def.ProviderId + "_" + label.ToLowerInvariant().Replace(" ", "_")
-                            : def.ProviderId + "_primary";
-                        AppStorage.AddOrUpdateCredential(new StoredCredential
+                        savingTok = true;
+                        statusText.Foreground = Theme.DimBrush;
+                        statusText.Text = "Checking token...";
+                        try
                         {
-                            Id = credId,
-                            ProviderId = def.ProviderId,
-                            Label = label,
-                            ApiKey = tok,
-                            Active = true,
-                            AddedAtMs = Collectors.NowMs()
-                        });
-                        _viewMode = "list";
-                        if (_onForceRefresh != null) await _onForceRefresh();
+                            var chk = await Collectors.ValidateOAuthTokenAsync(def.ProviderId, tok);
+                            if (!chk.Item1)
+                            {
+                                statusText.Foreground = Theme.UrgentBrush;
+                                statusText.Text = chk.Item2;
+                                return;
+                            }
+                            string label = labelBox != null ? labelBox.Text.Trim() : "";
+                            string credId = def.SupportsMultiAccount && !string.IsNullOrEmpty(label)
+                                ? def.ProviderId + "_" + label.ToLowerInvariant().Replace(" ", "_")
+                                : def.ProviderId + "_primary";
+                            AppStorage.AddOrUpdateCredential(new StoredCredential
+                            {
+                                Id = credId,
+                                ProviderId = def.ProviderId,
+                                Label = label,
+                                ApiKey = tok,
+                                Active = true,
+                                AddedAtMs = Collectors.NowMs()
+                            });
+                            _settings.DisabledProviders.RemoveAll(x => string.Equals(x, def.ProviderId, StringComparison.OrdinalIgnoreCase));
+                            AppStorage.SaveSettings(_settings);
+                            _viewMode = "list";
+                            if (_onForceRefresh != null) await _onForceRefresh();
+                        }
+                        finally
+                        {
+                            savingTok = false;
+                        }
                     }));
                 }
             }

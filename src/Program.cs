@@ -33,6 +33,8 @@ namespace AgentsPlugin
         private static NotifyIcon _trayIcon;
         private static ContextMenuStrip _trayMenu;
         private static ToolStripMenuItem _themeMenu;
+        private static ToolStripMenuItem _hotkeyMenu;
+        private static GlobalHotkeyManager _hotkey;
         private static Font _trayMenuFont;
         private static Icon _normalIcon;
         private static Icon _urgentIcon;
@@ -169,6 +171,7 @@ namespace AgentsPlugin
                     (title, body) => ShowBalloon(title, body, ToolTipIcon.Info));
 
                 SetupTrayIcon();
+                SetupGlobalHotkey();
                 SetupUsageWatcher(app);
 
                 _trimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -321,6 +324,7 @@ namespace AgentsPlugin
                 if (_trimTimer != null) _trimTimer.Stop();
                 if (_flyout != null) _flyout.StopTimers();
                 if (_usageWatcher != null) _usageWatcher.Dispose();
+                if (_hotkey != null) _hotkey.Dispose();
                 if (_trayIcon != null)
                 {
                     _trayIcon.Visible = false;
@@ -366,6 +370,103 @@ namespace AgentsPlugin
                 _themeMenu.DropDown.ForeColor = fg;
                 _themeMenu.DropDown.BackColor = bg;
             }
+            if (_hotkeyMenu != null && _hotkeyMenu.HasDropDownItems)
+            {
+                _hotkeyMenu.DropDown.Renderer = renderer;
+                _hotkeyMenu.DropDown.ForeColor = fg;
+                _hotkeyMenu.DropDown.BackColor = bg;
+            }
+        }
+
+        private static void SetupGlobalHotkey()
+        {
+            _hotkey = new GlobalHotkeyManager(() =>
+            {
+                if (Application.Current == null || _flyout == null) return;
+                Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_flyout.IsVisible)
+                        _flyout.HideFlyout();
+                    else
+                    {
+                        _flyout.ShowAtTaskbar();
+                        var t = RefreshUsageAsync(false);
+                    }
+                }));
+            });
+            ApplyGlobalHotkeyFromSettings(false);
+        }
+
+        private static void ApplyGlobalHotkeyFromSettings(bool notifyOnFallback)
+        {
+            if (_hotkey == null) return;
+            var st = AppStorage.LoadSettings();
+            if (!st.HotkeyEnabled || string.IsNullOrWhiteSpace(st.HotkeyCombo))
+            {
+                _hotkey.Unregister();
+                return;
+            }
+            if (_hotkey.Register(st.HotkeyCombo)) return;
+            // Fallback if default Ctrl+Shift+A is already used by another app
+            foreach (var alt in GlobalHotkeyManager.PresetCombos)
+            {
+                if (string.Equals(alt, st.HotkeyCombo, StringComparison.OrdinalIgnoreCase)) continue;
+                if (_hotkey.Register(alt))
+                {
+                    if (notifyOnFallback)
+                        ShowBalloon("Hotkey already in use", st.HotkeyCombo + " is busy; using " + alt + " instead.", ToolTipIcon.Warning);
+                    return;
+                }
+            }
+            if (notifyOnFallback)
+                ShowBalloon("Hotkey unavailable", "Could not register " + st.HotkeyCombo + " (already taken by another app).", ToolTipIcon.Warning);
+        }
+
+        private static void PopulateHotkeyMenu()
+        {
+            if (_hotkeyMenu == null) return;
+            var st = AppStorage.LoadSettings();
+            string active = _hotkey != null ? _hotkey.ActiveCombo : "";
+
+            if (_hotkeyMenu.DropDownItems.Count == 0)
+            {
+                foreach (var combo in GlobalHotkeyManager.PresetCombos)
+                {
+                    string c = combo;
+                    var mi = new ToolStripMenuItem(c) { Tag = c };
+                    mi.Click += (s, e) =>
+                    {
+                        var ns = AppStorage.LoadSettings();
+                        ns.HotkeyEnabled = true;
+                        ns.HotkeyCombo = c;
+                        AppStorage.SaveSettings(ns);
+                        ApplyGlobalHotkeyFromSettings(true);
+                        PopulateHotkeyMenu();
+                    };
+                    _hotkeyMenu.DropDownItems.Add(mi);
+                }
+                var offItem = new ToolStripMenuItem("Off") { Tag = "__off__" };
+                offItem.Click += (s, e) =>
+                {
+                    var ns = AppStorage.LoadSettings();
+                    ns.HotkeyEnabled = false;
+                    AppStorage.SaveSettings(ns);
+                    ApplyGlobalHotkeyFromSettings(false);
+                    PopulateHotkeyMenu();
+                };
+                _hotkeyMenu.DropDownItems.Add(new ToolStripSeparator());
+                _hotkeyMenu.DropDownItems.Add(offItem);
+            }
+
+            foreach (ToolStripItem item in _hotkeyMenu.DropDownItems)
+            {
+                var mi = item as ToolStripMenuItem;
+                if (mi == null) continue;
+                string tag = mi.Tag as string;
+                if (tag == "__off__") mi.Checked = !st.HotkeyEnabled;
+                else mi.Checked = st.HotkeyEnabled && string.Equals(active, tag, StringComparison.OrdinalIgnoreCase);
+            }
+            ApplyTrayMenuTheme();
         }
 
         private static void PopulateThemeMenu()
@@ -561,8 +662,13 @@ namespace AgentsPlugin
             menu.Items.Add(themeMenu);
             menu.Items.Add(syncItem);
             menu.Items.Add(new ToolStripSeparator());
+            _hotkeyMenu = new ToolStripMenuItem("Global Hotkey");
+            _hotkeyMenu.DropDownOpening += (s, e) => PopulateHotkeyMenu();
+            PopulateHotkeyMenu();
+
             menu.Items.Add(demoItem);
             menu.Items.Add(startupItem);
+            menu.Items.Add(_hotkeyMenu);
             if (!UpdateChecker.IsRunningAsMsix())
                 menu.Items.Add(updateItem);
             menu.Items.Add(new ToolStripSeparator());

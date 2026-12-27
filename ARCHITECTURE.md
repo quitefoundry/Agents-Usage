@@ -84,9 +84,9 @@ total_step_tokens = input_tokens + output_tokens + cache_read_tokens + cache_wri
 ## 6. Performance & Resource Profile
 
 Measured on Windows 11 Build `26300`:
-- **Binary size:** `~329 KB`
-- **Idle in tray (hidden, after trim):** **`3.8 MB` working set** (`54.5 MB` private commit, `663` handles, `0.47 s` startup CPU)
-- **Open flyout:** **`70.4 MB` working set** (`89 MB` private commit, `909` handles, `0.70 s` cumulative CPU)
+- **Binary size:** `~364 KB`
+- **Idle in tray (hidden, after trim):** **`2.9 MB` working set** (`54.2 MB` private commit, `587` handles, `0.86 s` startup CPU)
+- **Open flyout:** **`70.6 MB` working set** (`88.6 MB` private commit, `839` handles, `1.23 s` cumulative CPU)
 
 ## 7. Code Signing for Smart App Control
 

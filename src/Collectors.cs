@@ -931,9 +931,32 @@ namespace AgentsPlugin
                         }
                         else if (codeAssist.Status == 401 || codeAssist.Status == 403)
                         {
-                            if (cached != null) ApplyCachedLimits(rec, cached, true);
-                            rec.UsageStatusText = "Sign-in expired";
-                            rec.AuthHelpText = "Sign in again with Antigravity (`agy login`).";
+                            // Fallback to local `agy` CLI keyring session if a pasted token expired/was invalid
+                            if (agyCmd != null)
+                            {
+                                var cliRes = await TryRunAgyUsageCliAsync(agyCmd).ConfigureAwait(false);
+                                if (cliRes.Limits != null)
+                                {
+                                    rec.Limits = cliRes.Limits;
+                                    rec.LimitsFetchedAtMs = NowMs();
+                                    rec.LimitsStale = false;
+                                    rec.UsageStatusText = "";
+                                    rec.AuthHelpText = "";
+                                    SaveLimitsCache(cacheKey, cliRes.Limits, rec.TierLabel);
+                                }
+                                else
+                                {
+                                    if (cached != null) ApplyCachedLimits(rec, cached, true);
+                                    rec.UsageStatusText = "Sign-in expired";
+                                    rec.AuthHelpText = "Sign in again with Antigravity (`agy login`).";
+                                }
+                            }
+                            else
+                            {
+                                if (cached != null) ApplyCachedLimits(rec, cached, true);
+                                rec.UsageStatusText = "Sign-in expired";
+                                rec.AuthHelpText = "Sign in again with Antigravity (`agy login`).";
+                            }
                         }
                         else
                         {
@@ -2747,6 +2770,14 @@ namespace AgentsPlugin
             if (resp.Status == 200)
             {
                 var body = JsonHelper.ParseDict(resp.Body);
+                long zCode = JsonHelper.Long(body, "code", 200);
+                if (zCode == 401 || zCode == 403 || (body.ContainsKey("success") && !JsonHelper.Bool(body, "success", true)))
+                {
+                    rec.UsageStatusText = "Sign-in expired";
+                    rec.AuthHelpText = "Z.ai rejected the saved API key.";
+                    list.Add(rec);
+                    return list;
+                }
                 var data = JsonHelper.Dict(body, "data");
                 var limitsArr = JsonHelper.Arr(data, "limits");
                 if (limitsArr != null)
@@ -3509,12 +3540,92 @@ namespace AgentsPlugin
             return Task.FromResult(list);
         }
 
+        public static bool HasExistingLocalAuth(string providerId)
+        {
+            string id = (providerId ?? "").ToLowerInvariant();
+            try
+            {
+                switch (id)
+                {
+                    case "claude":
+                    {
+                        string cd = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+                        string root = !string.IsNullOrWhiteSpace(cd) ? cd : Path.Combine(AppPaths.UserHome, ".claude");
+                        return !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN"))
+                            || File.Exists(Path.Combine(root, ".credentials.json"))
+                            || File.Exists(Path.Combine(root, "credentials.json"));
+                    }
+                    case "codex":
+                    {
+                        string ch = Environment.GetEnvironmentVariable("CODEX_HOME");
+                        string root = !string.IsNullOrWhiteSpace(ch) ? ch : Path.Combine(AppPaths.UserHome, ".codex");
+                        return File.Exists(Path.Combine(root, "auth.json"));
+                    }
+                    case "grok":
+                    {
+                        string gh = Environment.GetEnvironmentVariable("GROK_HOME");
+                        string root = !string.IsNullOrWhiteSpace(gh) ? gh : Path.Combine(AppPaths.UserHome, ".grok");
+                        return File.Exists(Path.Combine(root, "auth.json"));
+                    }
+                    case "agy":
+                    {
+                        string ad = Environment.GetEnvironmentVariable("AGY_DIR");
+                        string root = !string.IsNullOrWhiteSpace(ad) ? ad : Path.Combine(AppPaths.UserHome, ".gemini", "antigravity-cli");
+                        var c = AppStorage.LoadCache("agy_primary");
+                        return File.Exists(Path.Combine(root, "antigravity-oauth-token"))
+                            || (c != null && JsonHelper.Arr(c, "limits") != null && JsonHelper.Arr(c, "limits").Length > 0);
+                    }
+                    case "copilot":
+                        return !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("COPILOT_QUOTA_TOKEN"))
+                            || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GH_TOKEN"))
+                            || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GITHUB_TOKEN"))
+                            || File.Exists(Path.Combine(AppPaths.LocalAppData, "copilot", "copilot-user-cache.json"));
+                    case "cursor":
+                        return !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CURSOR_AUTH_TOKEN"))
+                            || File.Exists(Path.Combine(AppPaths.AppData, "Cursor", "User", "globalStorage", "state.vscdb"))
+                            || File.Exists(Path.Combine(AppPaths.UserHome, ".config", "cursor", "auth.json"))
+                            || File.Exists(Path.Combine(AppPaths.AppData, "cursor", "auth.json"));
+                    case "muse":
+                        return File.Exists(Path.Combine(AppPaths.UserHome, ".config", "muse", "auth.json"))
+                            || File.Exists(Path.Combine(AppPaths.AppData, "muse", "auth.json"));
+                    case "kimi":
+                        return !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("KIMI_API_KEY"))
+                            || File.Exists(Path.Combine(AppPaths.UserHome, ".kimi-code", "auth.json"));
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static async Task<Tuple<bool, string>> ValidateOAuthTokenAsync(string providerId, string token)
+        {
+            if (string.IsNullOrWhiteSpace(token))
+                return Tuple.Create(false, "Please paste a token.");
+            if (string.Equals(providerId, "agy", StringComparison.OrdinalIgnoreCase))
+            {
+                var headers = new Dictionary<string, string>
+                {
+                    { "Authorization", "Bearer " + token.Trim() },
+                    { "User-Agent", "antigravity" }
+                };
+                var resp = await SendAsync(HttpMethod.Post, "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", headers, "{}").ConfigureAwait(false);
+                if (resp.Status == 200) return Tuple.Create(true, "Token verified.");
+                if (resp.Status == 401 || resp.Status == 403)
+                    return Tuple.Create(false, "Google rejected this token (HTTP " + resp.Status + "). Sign in via `agy login` instead.");
+                if (resp.TransportError) return Tuple.Create(false, "Could not reach Google to verify token.");
+                return Tuple.Create(false, "Token check failed (HTTP " + resp.Status + ").");
+            }
+            return Tuple.Create(true, "Saved.");
+        }
+
         public static async Task<Tuple<bool, string>> ValidateApiKeyAsync(string providerId, string apiKey)
         {
             if (string.IsNullOrWhiteSpace(apiKey))
                 return Tuple.Create(false, "Please enter an API key.");
 
             string url = null;
+            var method = HttpMethod.Get;
+            string body = null;
             var headers = new Dictionary<string, string>();
             switch (providerId.ToLowerInvariant())
             {
@@ -3537,21 +3648,69 @@ namespace AgentsPlugin
                 case "zai":
                     url = "https://api.z.ai/api/monitor/usage/quota/limit";
                     headers["Authorization"] = apiKey;
+                    headers["Accept-Language"] = "en-US,en";
                     break;
                 case "ollama":
-                    url = "https://ollama.com/api/me";
+                    url = "https://ollama.com/api/balance";
                     headers["Authorization"] = "Bearer " + apiKey;
                     break;
                 case "minimax":
-                    url = "https://api.minimax.io/v1/token_plan/remains";
+                {
+                    string region = (Environment.GetEnvironmentVariable("MINIMAX_REGION") ?? "").Trim().ToLowerInvariant();
+                    string host = (region == "cn" || region == "china") ? "https://api.minimaxi.com" : "https://api.minimax.io";
+                    url = host + "/v1/token_plan/remains";
                     headers["Authorization"] = "Bearer " + apiKey;
                     break;
+                }
+                case "opencode-go":
+                    url = "https://opencode.ai/zen/go/v1/usage";
+                    headers["Authorization"] = "Bearer " + apiKey;
+                    headers["User-Agent"] = AppInfo.UserAgent;
+                    break;
+                case "kimi":
+                    url = "https://api.kimi.com/coding/v1/usages";
+                    headers["Authorization"] = "Bearer " + apiKey;
+                    break;
+                case "muse":
+                    url = "https://api.meta.ai/muse-code/key";
+                    method = HttpMethod.Post;
+                    body = "{}";
+                    headers["Authorization"] = "Bearer " + apiKey;
+                    break;
+                case "kimchi":
+                {
+                    string kr = (Environment.GetEnvironmentVariable("KIMCHI_REGION") ?? "").Trim().ToLowerInvariant();
+                    string kh = kr == "eu" ? "https://llm.eu.kimchi.dev" : "https://llm.kimchi.dev";
+                    url = kh + "/v1/credits";
+                    headers["Authorization"] = "Bearer " + apiKey;
+                    break;
+                }
                 default:
                     return Tuple.Create(true, "Saved.");
             }
 
-            var resp = await SendAsync(HttpMethod.Get, url, headers).ConfigureAwait(false);
-            if (resp.Status == 200) return Tuple.Create(true, "Verified and connected.");
+            var resp = await SendAsync(method, url, headers, body).ConfigureAwait(false);
+            if (resp.Status == 200)
+            {
+                // Z.ai and MiniMax return HTTP 200 with error fields on invalid keys
+                string pid = providerId.ToLowerInvariant();
+                if (pid == "zai")
+                {
+                    var d = JsonHelper.ParseDict(resp.Body);
+                    long code = JsonHelper.Long(d, "code", 200);
+                    if (code == 401 || code == 403 || (d.ContainsKey("success") && !JsonHelper.Bool(d, "success", true)))
+                        return Tuple.Create(false, "Z.ai rejected this API key (" + JsonHelper.Str(d, "msg", "invalid key") + ").");
+                }
+                else if (pid == "minimax")
+                {
+                    var d = JsonHelper.ParseDict(resp.Body);
+                    var br = JsonHelper.Dict(d, "base_resp");
+                    long code = br != null ? JsonHelper.Long(br, "status_code", 0) : 0;
+                    if (code != 0)
+                        return Tuple.Create(false, "MiniMax rejected this API key (" + JsonHelper.Str(br, "status_msg", "code " + code) + ").");
+                }
+                return Tuple.Create(true, "Verified and connected.");
+            }
             if (resp.Status == 401 || resp.Status == 403) return Tuple.Create(false, "Provider rejected this API key (HTTP " + resp.Status + ").");
             if (resp.TransportError) return Tuple.Create(true, "Saved (offline — will verify on next refresh).");
             return Tuple.Create(true, "Saved (HTTP " + resp.Status + ").");

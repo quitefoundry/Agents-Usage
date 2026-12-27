@@ -210,6 +210,7 @@ namespace AgentsPlugin
         public bool NeedsPasteCode { get; set; }
         public string LoginCmdHint { get; set; }
         public string WindowsInstallPs { get; set; }
+        public string WindowsUninstallPs { get; set; }
         public string KeyHelpUrl { get; set; }
         public string EnvVarName { get; set; }
 
@@ -225,6 +226,7 @@ namespace AgentsPlugin
             KeyProviderId = "";
             LoginCmdHint = "";
             WindowsInstallPs = "";
+            WindowsUninstallPs = "";
             KeyHelpUrl = "";
             EnvVarName = "";
         }
@@ -270,6 +272,8 @@ namespace AgentsPlugin
         public string SyncDir { get; set; }
         public string SyncFileName { get; set; }
         public string SyncDeviceId { get; set; }
+        public bool HotkeyEnabled { get; set; }
+        public string HotkeyCombo { get; set; }
 
         public AppSettings()
         {
@@ -284,6 +288,8 @@ namespace AgentsPlugin
             SyncDir = "";
             SyncFileName = "";
             SyncDeviceId = "";
+            HotkeyEnabled = true;
+            HotkeyCombo = "Ctrl+Shift+A";
         }
     }
 
@@ -296,46 +302,53 @@ namespace AgentsPlugin
                 ProviderId = "claude", Name = "Claude", Group = "subscription", HarnessCmd = "claude",
                 SupportsMultiAccount = true, IsDeviceOrCliLogin = true, LoginCmdHint = "claude auth login",
                 WindowsInstallPs = "irm https://claude.ai/install.ps1 | iex",
+                WindowsUninstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm uninstall -g @anthropic-ai/claude-code 2>$null }; Remove-Item -Force -ErrorAction SilentlyContinue \"$env:USERPROFILE\\.local\\bin\\claude.exe\",\"$env:USERPROFILE\\.claude\\bin\\claude.exe\"",
                 EnvVarName = "CLAUDE_CODE_OAUTH_TOKEN"
             },
             new ProviderDef
             {
                 ProviderId = "codex", Name = "Codex", Group = "subscription", HarnessCmd = "codex",
                 SupportsMultiAccount = true, IsDeviceOrCliLogin = true, LoginCmdHint = "codex login",
-                WindowsInstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @openai/codex } else { irm https://chatgpt.com/codex/install.ps1 | iex }",
+                WindowsInstallPs = "try { irm https://chatgpt.com/codex/install.ps1 | iex } catch { if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @openai/codex } else { throw } }",
+                WindowsUninstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm uninstall -g @openai/codex 2>$null }; Remove-Item -Force -ErrorAction SilentlyContinue \"$env:USERPROFILE\\.local\\bin\\codex.exe\",\"$env:USERPROFILE\\.codex\\bin\\codex.exe\"",
                 EnvVarName = "OPENAI_API_KEY"
             },
             new ProviderDef
             {
                 ProviderId = "grok", Name = "Grok", Group = "subscription", HarnessCmd = "grok",
                 SupportsMultiAccount = true, IsDeviceOrCliLogin = true, LoginCmdHint = "grok login",
-                WindowsInstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @vibe-kit/grok-cli }",
+                WindowsInstallPs = "try { irm https://x.ai/cli/install.ps1 | iex } catch { if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @xai-official/grok } else { throw } }",
+                WindowsUninstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm uninstall -g @xai-official/grok @vibe-kit/grok-cli 2>$null }; Remove-Item -Force -ErrorAction SilentlyContinue \"$env:USERPROFILE\\.local\\bin\\grok.exe\",\"$env:LOCALAPPDATA\\grok\\bin\\grok.exe\"",
                 EnvVarName = "XAI_API_KEY"
             },
             new ProviderDef
             {
                 ProviderId = "agy", Name = "Gemini", Group = "subscription", HarnessCmd = "agy",
-                IsDeviceOrCliLogin = true, NeedsPasteCode = true, LoginCmdHint = "agy acp --login",
-                WindowsInstallPs = "irm https://antigravity.google/cli/install.ps1 | iex"
+                IsDeviceOrCliLogin = true, NeedsPasteCode = true, LoginCmdHint = "agy login",
+                WindowsInstallPs = "irm https://antigravity.google/cli/install.ps1 | iex",
+                WindowsUninstallPs = "Remove-Item -Force -ErrorAction SilentlyContinue \"$env:LOCALAPPDATA\\agy\\bin\\agy.exe\",\"$env:USERPROFILE\\.antigravity\\bin\\agy.exe\",\"$env:USERPROFILE\\.local\\bin\\agy.exe\""
             },
             new ProviderDef
             {
                 ProviderId = "muse", Name = "Muse", Group = "subscription", HarnessCmd = "muse",
                 IsDeviceOrCliLogin = true, LoginCmdHint = "muse login",
-                WindowsInstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g muse-code }"
+                WindowsInstallPs = "throw 'Meta Muse Code has no native Windows CLI yet. Install it inside WSL2 with: curl -fsSL https://dev.meta.ai/install.sh | bash (or use an API key / existing ~/.config/muse/auth.json).'",
+                WindowsUninstallPs = ""
             },
             new ProviderDef
             {
                 ProviderId = "cursor", Name = "Cursor", Group = "subscription", HarnessCmd = "cursor-agent",
                 IsDeviceOrCliLogin = true, LoginCmdHint = "cursor-agent login",
-                WindowsInstallPs = "irm https://cursor.com/install.ps1 | iex",
+                WindowsInstallPs = "irm 'https://cursor.com/install?win32=true' | iex",
+                WindowsUninstallPs = "Remove-Item -Force -ErrorAction SilentlyContinue \"$env:LOCALAPPDATA\\cursor-agent\\cursor-agent.cmd\",\"$env:LOCALAPPDATA\\cursor-agent\\cursor-agent.exe\",\"$env:LOCALAPPDATA\\cursor-agent\\agent.cmd\",\"$env:USERPROFILE\\.local\\bin\\cursor-agent.exe\"",
                 EnvVarName = "CURSOR_AUTH_TOKEN"
             },
             new ProviderDef
             {
                 ProviderId = "copilot", Name = "Copilot", Group = "subscription", HarnessCmd = "copilot",
                 IsDeviceOrCliLogin = true, LoginCmdHint = "copilot login",
-                WindowsInstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @github/copilot } elseif (Get-Command winget -ErrorAction SilentlyContinue) { winget install GitHub.Copilot }",
+                WindowsInstallPs = "if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id GitHub.Copilot -e --accept-source-agreements --accept-package-agreements } elseif (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @github/copilot } else { throw 'winget or Node.js/npm is required to install GitHub Copilot CLI.' }",
+                WindowsUninstallPs = "if (Get-Command winget -ErrorAction SilentlyContinue) { winget uninstall --id GitHub.Copilot -e --accept-source-agreements }; if (Get-Command npm -ErrorAction SilentlyContinue) { npm uninstall -g @github/copilot 2>$null }",
                 EnvVarName = "GH_TOKEN"
             },
             new ProviderDef { ProviderId = "more-subscriptions", Name = "More", IconId = "more", Group = "subscription", MoreTarget = "moreSubscriptions" },
@@ -344,21 +357,22 @@ namespace AgentsPlugin
             {
                 ProviderId = "fireworks", Name = "Fireworks", Group = "provider", HarnessCmd = "opencode",
                 KeyProviderId = "fireworks-ai", IsApiKeyLogin = true,
-                WindowsInstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g opencode-ai }",
+                WindowsInstallPs = "if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Anomaly.OpenCode -e --accept-source-agreements --accept-package-agreements } elseif (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g opencode-ai } else { throw 'winget or npm is required to install OpenCode CLI.' }",
                 KeyHelpUrl = "https://fireworks.ai/account/api-keys", EnvVarName = "FIREWORKS_API_KEY"
             },
             new ProviderDef
             {
                 ProviderId = "opencode", Name = "OpenCode", Group = "provider", HarnessCmd = "opencode",
                 IsApiKeyLogin = true, IsDeviceOrCliLogin = true, LoginCmdHint = "opencode auth login opencode --method device",
-                WindowsInstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g opencode-ai } elseif (Get-Command winget -ErrorAction SilentlyContinue) { winget install SST.opencode }",
+                WindowsInstallPs = "if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Anomaly.OpenCode -e --accept-source-agreements --accept-package-agreements } elseif (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g opencode-ai } else { throw 'winget or npm is required to install OpenCode CLI.' }",
+                WindowsUninstallPs = "if (Get-Command winget -ErrorAction SilentlyContinue) { winget uninstall --id Anomaly.OpenCode -e --accept-source-agreements }; if (Get-Command npm -ErrorAction SilentlyContinue) { npm uninstall -g opencode-ai 2>$null }",
                 KeyHelpUrl = "https://opencode.ai/auth", EnvVarName = "OPENCODE_API_KEY"
             },
             new ProviderDef
             {
                 ProviderId = "openrouter", Name = "OpenRouter", Group = "provider", HarnessCmd = "opencode",
                 KeyProviderId = "openrouter", IsApiKeyLogin = true, SupportsMultiAccount = true,
-                WindowsInstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g opencode-ai }",
+                WindowsInstallPs = "if (Get-Command winget -ErrorAction SilentlyContinue) { winget install --id Anomaly.OpenCode -e --accept-source-agreements --accept-package-agreements } elseif (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g opencode-ai } else { throw 'winget or npm is required to install OpenCode CLI.' }",
                 KeyHelpUrl = "https://openrouter.ai/settings/keys", EnvVarName = "OPENROUTER_API_KEY"
             },
             new ProviderDef { ProviderId = "more-providers", Name = "More", IconId = "more", Group = "provider", MoreTarget = "moreProviders" },
@@ -369,7 +383,14 @@ namespace AgentsPlugin
             new ProviderDef { ProviderId = "zai", Name = "Z.ai", Group = "moreSubscriptions", HarnessCmd = "opencode", KeyProviderId = "zai", IsApiKeyLogin = true, KeyHelpUrl = "https://z.ai/manage-apikey/apikey-list", EnvVarName = "ZAI_API_KEY" },
 
             new ProviderDef { ProviderId = "deepseek", Name = "DeepSeek", Group = "moreProviders", HarnessCmd = "opencode", KeyProviderId = "deepseek", IsApiKeyLogin = true, KeyHelpUrl = "https://platform.deepseek.com/api_keys", EnvVarName = "DEEPSEEK_API_KEY" },
-            new ProviderDef { ProviderId = "kimi", Name = "Kimi", Group = "moreProviders", HarnessCmd = "kimi", IsApiKeyLogin = true, IsDeviceOrCliLogin = true, LoginCmdHint = "kimi login", WindowsInstallPs = "irm https://code.kimi.com/install.ps1 | iex", KeyHelpUrl = "https://www.kimi.com/code", EnvVarName = "KIMI_API_KEY" },
+            new ProviderDef
+            {
+                ProviderId = "kimi", Name = "Kimi", Group = "moreProviders", HarnessCmd = "kimi",
+                IsApiKeyLogin = true, IsDeviceOrCliLogin = true, LoginCmdHint = "kimi login",
+                WindowsInstallPs = "try { irm https://code.kimi.com/kimi-code/install.ps1 | iex } catch { if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g @moonshot-ai/kimi-code } else { throw } }",
+                WindowsUninstallPs = "if (Get-Command npm -ErrorAction SilentlyContinue) { npm uninstall -g @moonshot-ai/kimi-code 2>$null }; Remove-Item -Force -ErrorAction SilentlyContinue \"$env:USERPROFILE\\.local\\bin\\kimi.exe\",\"$env:USERPROFILE\\.kimi-code\\bin\\kimi.exe\"",
+                KeyHelpUrl = "https://www.kimi.com/code", EnvVarName = "KIMI_API_KEY"
+            },
             new ProviderDef { ProviderId = "ollama", Name = "Ollama Cloud", Group = "moreProviders", HarnessCmd = "opencode", KeyProviderId = "ollama-cloud", IsApiKeyLogin = true, KeyHelpUrl = "https://ollama.com/settings/keys", EnvVarName = "OLLAMA_API_KEY" },
 
             new ProviderDef { ProviderId = "grokbot", Name = "Grok Bot", Group = "" },
