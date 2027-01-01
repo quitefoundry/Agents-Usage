@@ -49,6 +49,7 @@ namespace AgentsPlugin
         private static PowerModeChangedEventHandler _powerHandler;
         private static SessionSwitchEventHandler _sessionSwitchHandler;
         private static SessionEndingEventHandler _sessionEndingHandler;
+        private static System.Net.NetworkInformation.NetworkAvailabilityChangedEventHandler _netHandler;
         private static bool _isRefreshing;
         private static bool _sessionDemoMode;
         private static readonly HashSet<string> _alertedAccounts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -264,6 +265,23 @@ namespace AgentsPlugin
                 };
                 SystemEvents.SessionEnding += _sessionEndingHandler;
 
+                // Refresh calmly when internet returns instead of polling offline every 30s
+                _netHandler = (s, e) =>
+                {
+                    if (e.IsAvailable)
+                    {
+                        app.Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (_wakeTimer != null)
+                            {
+                                _wakeTimer.Stop();
+                                _wakeTimer.Start();
+                            }
+                        }));
+                    }
+                };
+                System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += _netHandler;
+
                 var listener = new Thread(() =>
                 {
                     while (true)
@@ -328,6 +346,11 @@ namespace AgentsPlugin
                 {
                     SystemEvents.SessionEnding -= _sessionEndingHandler;
                     _sessionEndingHandler = null;
+                }
+                if (_netHandler != null)
+                {
+                    System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged -= _netHandler;
+                    _netHandler = null;
                 }
                 if (_refreshTimer != null) _refreshTimer.Stop();
                 if (_watcherDebounceTimer != null) _watcherDebounceTimer.Stop();
@@ -841,7 +864,9 @@ namespace AgentsPlugin
 
             if (_refreshTimer != null)
             {
-                int sec = retryAdvised ? 30
+                bool online = Collectors.IsNetworkAvailable();
+                int sec = !online ? Math.Max(300, settings.RefreshIntervalSec)
+                    : retryAdvised ? 120
                     : nearLimit ? Math.Min(180, settings.RefreshIntervalSec)
                     : Math.Max(30, settings.RefreshIntervalSec);
                 var targetSpan = TimeSpan.FromSeconds(sec);

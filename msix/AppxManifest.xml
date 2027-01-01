@@ -9,7 +9,7 @@
     Name="quitefoundry.AgentsUsage"
     Publisher="CN=CC09F0FE-FAE0-474C-8C77-4FBEDBD11AC8"
     ProcessorArchitecture="x64"
-    Version="1.0.4.0" />
+    Version="1.0.5.0" />
 
   <Properties>
     <DisplayName>Agents Usage</DisplayName>

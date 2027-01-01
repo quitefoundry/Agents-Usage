@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -44,11 +45,72 @@ namespace AgentsPlugin
         private const int MaxHttpBodyBytes = 4 * 1024 * 1024;
         private const long MaxDropInFileBytes = 2 * 1024 * 1024;
         private const long ProbeMinIntervalMs = 15000; // Minimum interval between remote usage probes
+        private const long CliFailCooldownMs = 5L * 60 * 1000; // Pause background CLI retries for 5m after failure
+        private static long _agyFailCooldownUntilMs;
+        private static long _codexFailCooldownUntilMs;
+        private static long _cursorFailCooldownUntilMs;
         private const double FireworksUncappedSpend = 1e9;
         private const long GrokRefreshLifetimeSec = 30L * 24 * 3600;
 
+        public static bool IsNetworkAvailable()
+        {
+            try { return NetworkInterface.GetIsNetworkAvailable(); }
+            catch { return true; }
+        }
+
+        private static void ApplyNoBrowserEnv(ProcessStartInfo psi)
+        {
+            try
+            {
+                psi.EnvironmentVariables["NO_OPEN_BROWSER"] = "1";
+                psi.EnvironmentVariables["DISABLE_BROWSER"] = "1";
+                psi.EnvironmentVariables["GH_PROMPT_DISABLED"] = "1";
+                psi.EnvironmentVariables["GH_NO_UPDATE_NOTIFIER"] = "1";
+            }
+            catch { }
+        }
+
+        private static bool IsCliAuthOk(string exePath, string args, string homeEnvKey = null, string homeEnvVal = null)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = exePath,
+                    Arguments = args,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                ApplyNoBrowserEnv(psi);
+                if (!string.IsNullOrEmpty(homeEnvKey) && !string.IsNullOrEmpty(homeEnvVal))
+                    psi.EnvironmentVariables[homeEnvKey] = homeEnvVal;
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    try { p.StandardInput.Close(); } catch { }
+                    var outTask = p.StandardOutput.ReadToEndAsync();
+                    var errTask = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(5000))
+                    {
+                        try { p.Kill(); } catch { }
+                        return false;
+                    }
+                    Task.WaitAll(new Task[] { outTask, errTask }, 500);
+                    return p.ExitCode == 0;
+                }
+            }
+            catch { return false; }
+        }
+
         private static async Task<HttpResult> SendAsync(HttpMethod method, string url, Dictionary<string, string> headers = null, string jsonBody = null)
         {
+            if (!IsNetworkAvailable())
+                return new HttpResult { TransportError = true, ErrorMessage = "Offline." };
             Uri parsed;
             if (!Uri.TryCreate(url, UriKind.Absolute, out parsed)
                 || (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps))
@@ -891,38 +953,57 @@ namespace AgentsPlugin
                 // Reuse recent cached quota answers for 15s (allow_empty=True on agy cache).
                 bool fresh = !force && cached != null && (NowMs() - JsonHelper.Long(cached, "fetchedAtMs")) < 15000;
 
+                bool offline = !IsNetworkAvailable();
                 if (fresh)
                 {
                     ApplyCachedLimits(rec, cached, false);
                 }
+                else if (offline)
+                {
+                    if (cached != null) ApplyCachedLimits(rec, cached, true);
+                    rec.RetryAdvised = false;
+                    rec.AuthHelpText = "Offline — showing last known limits.";
+                    if (rec.Limits.Count == 0)
+                        rec.UsageStatusText = "Offline";
+                }
                 else if (string.IsNullOrEmpty(token) && agyCmd != null)
                 {
-                    // Ask `agy -p /usage --output-format json` so the CLI
-                    // handles keyring auth, token refresh, and Google's API itself.
-                    var cliRes = await TryRunAgyUsageCliAsync(agyCmd).ConfigureAwait(false);
-                    if (cliRes.Limits != null)
-                    {
-                        rec.Limits = cliRes.Limits;
-                        rec.LimitsFetchedAtMs = NowMs();
-                        rec.LimitsStale = false;
-                        SaveLimitsCache(cacheKey, cliRes.Limits, rec.TierLabel);
-                    }
-                    else if (cliRes.ErrKind == "auth")
+                    if (!force && NowMs() < _agyFailCooldownUntilMs)
                     {
                         if (cached != null) ApplyCachedLimits(rec, cached, true);
-                        rec.UsageStatusText = "Sign-in expired";
-                        rec.AuthHelpText = "Google refused this Antigravity sign-in. Sign in again with `agy login`.";
+                        rec.AuthHelpText = "Waiting before retrying `agy`.";
                     }
                     else
                     {
-                        if (cached != null) ApplyCachedLimits(rec, cached, true);
-                        bool transport = cliRes.ErrKind == "transport";
-                        rec.RetryAdvised = transport;
-                        rec.AuthHelpText = transport
-                            ? "Couldn't reach Google's quota service. Retrying shortly."
-                            : "Couldn't read usage from `agy`.";
-                        if (rec.Limits.Count == 0)
-                            rec.UsageStatusText = "Gemini limits unavailable";
+                        // Use dedicated read-only `agy usage --json` (after `agy login --status`) so it never triggers interactive browser login.
+                        var cliRes = await TryRunAgyUsageCliAsync(agyCmd).ConfigureAwait(false);
+                        if (cliRes.Limits != null)
+                        {
+                            _agyFailCooldownUntilMs = 0;
+                            rec.Limits = cliRes.Limits;
+                            rec.LimitsFetchedAtMs = NowMs();
+                            rec.LimitsStale = false;
+                            SaveLimitsCache(cacheKey, cliRes.Limits, rec.TierLabel);
+                        }
+                        else if (cliRes.ErrKind == "auth")
+                        {
+                            _agyFailCooldownUntilMs = NowMs() + CliFailCooldownMs;
+                            if (cached != null) ApplyCachedLimits(rec, cached, true);
+                            rec.UsageStatusText = "Sign-in expired";
+                            rec.AuthHelpText = "Google refused this Antigravity sign-in. Sign in again with `agy login`.";
+                        }
+                        else
+                        {
+                            _agyFailCooldownUntilMs = NowMs() + CliFailCooldownMs;
+                            if (cached != null) ApplyCachedLimits(rec, cached, true);
+                            bool transport = cliRes.ErrKind == "transport";
+                            rec.RetryAdvised = transport;
+                            rec.AuthHelpText = transport
+                                ? "Couldn't reach Google's quota service. Retrying shortly."
+                                : "Couldn't read usage from `agy`.";
+                            if (rec.Limits.Count == 0)
+                                rec.UsageStatusText = "Gemini limits unavailable";
+                        }
                     }
                 }
                 else
@@ -1164,15 +1245,21 @@ namespace AgentsPlugin
 
         private static async Task<AgyCliResult> TryRunAgyUsageCliAsync(string agyCmd)
         {
+            if (!IsNetworkAvailable())
+                return new AgyCliResult { ErrKind = "transport" };
             return await Task.Run(() =>
             {
                 const string authPrompt = "authentication required.";
                 try
                 {
+                    // Never invoke `agy usage` if not signed in — prevents triggering a browser OAuth prompt.
+                    if (!IsCliAuthOk(agyCmd, "login --status"))
+                        return new AgyCliResult { ErrKind = "auth" };
+
                     var psi = new ProcessStartInfo
                     {
                         FileName = agyCmd,
-                        Arguments = "-p /usage --output-format json --log-file NUL",
+                        Arguments = "usage --json",
                         RedirectStandardInput = true,
                         RedirectStandardOutput = true,
                         RedirectStandardError = true,
@@ -1181,6 +1268,7 @@ namespace AgentsPlugin
                         StandardOutputEncoding = Encoding.UTF8,
                         StandardErrorEncoding = Encoding.UTF8
                     };
+                    ApplyNoBrowserEnv(psi);
                     using (var p = Process.Start(psi))
                     {
                         try { p.StandardInput.Close(); } catch { }
@@ -1509,11 +1597,24 @@ namespace AgentsPlugin
                     {
                         ApplyCachedLimits(rec, cached, false);
                     }
+                    else if (!IsNetworkAvailable())
+                    {
+                        if (cached != null) ApplyCachedLimits(rec, cached, true);
+                        rec.RetryAdvised = false;
+                        rec.AuthHelpText = "Offline — showing last known limits.";
+                        if (rec.Limits.Count == 0)
+                            rec.UsageStatusText = "Offline";
+                    }
+                    else if (!force && NowMs() < _codexFailCooldownUntilMs)
+                    {
+                        if (cached != null) ApplyCachedLimits(rec, cached, true);
+                    }
                     else
                     {
                         var rpcRes = await TryRunCodexRpcAsync(codexCmd, home, acc.ApiKey).ConfigureAwait(false);
                         if (rpcRes.Ok)
                         {
+                            _codexFailCooldownUntilMs = 0;
                             rec.Limits = rpcRes.Limits;
                             if (!string.IsNullOrEmpty(rpcRes.TierLabel)) rec.TierLabel = rpcRes.TierLabel;
                             rec.ResetCredits = rpcRes.ResetCredits;
@@ -1523,6 +1624,7 @@ namespace AgentsPlugin
                         }
                         else
                         {
+                            _codexFailCooldownUntilMs = NowMs() + CliFailCooldownMs;
                             if (cached != null) ApplyCachedLimits(rec, cached, true);
                             rec.RetryAdvised = rpcRes.TransportError;
                             if (!string.IsNullOrEmpty(rpcRes.StatusText) && rec.Limits.Count == 0)
@@ -1631,11 +1733,19 @@ namespace AgentsPlugin
 
         private static async Task<CodexRpcResult> TryRunCodexRpcAsync(string codexCmd, string codexHome, string accessToken)
         {
+            if (!IsNetworkAvailable())
+                return new CodexRpcResult { TransportError = true, StatusText = "Offline", HelpText = "Offline — showing last known limits." };
             return await Task.Run(() =>
             {
                 var res = new CodexRpcResult();
                 try
                 {
+                    if (string.IsNullOrEmpty(accessToken) && !IsCliAuthOk(codexCmd, "login status", "CODEX_HOME", codexHome))
+                    {
+                        res.StatusText = "Waiting for auth";
+                        res.HelpText = "Run `codex login` to read ChatGPT/Codex plan limits.";
+                        return res;
+                    }
                     var psi = new ProcessStartInfo
                     {
                         FileName = codexCmd,
@@ -1648,6 +1758,7 @@ namespace AgentsPlugin
                         StandardOutputEncoding = Encoding.UTF8,
                         StandardErrorEncoding = Encoding.UTF8
                     };
+                    ApplyNoBrowserEnv(psi);
                     if (!string.IsNullOrEmpty(codexHome))
                         psi.EnvironmentVariables["CODEX_HOME"] = codexHome;
                     if (!string.IsNullOrEmpty(accessToken))
@@ -1752,6 +1863,7 @@ namespace AgentsPlugin
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
+                ApplyNoBrowserEnv(psi);
                 using (var p = Process.Start(psi))
                 {
                     var outTask = p.StandardOutput.ReadToEndAsync();
@@ -2041,7 +2153,7 @@ namespace AgentsPlugin
 
         private static async Task<Tuple<bool, string>> TryRunCursorAboutAsync(string cursorCmd)
         {
-            if (string.IsNullOrEmpty(cursorCmd) || !File.Exists(cursorCmd))
+            if (string.IsNullOrEmpty(cursorCmd) || !File.Exists(cursorCmd) || !IsNetworkAvailable())
                 return Tuple.Create(false, "");
             try
             {
@@ -2056,6 +2168,7 @@ namespace AgentsPlugin
                     RedirectStandardError = true,
                     CreateNoWindow = true
                 };
+                ApplyNoBrowserEnv(psi);
                 using (var p = Process.Start(psi))
                 {
                     if (p == null) return Tuple.Create(false, "");
@@ -2151,11 +2264,33 @@ namespace AgentsPlugin
                         ? "Signed in on Cursor Free tier. Upgrade or set CURSOR_AUTH_TOKEN to show paid quota bars."
                         : "Cursor CLI stores credentials in Windows secret store. Set CURSOR_AUTH_TOKEN or use Cursor IDE to show quota bars.";
                 }
+                else if (!IsNetworkAvailable() || (!force && NowMs() < _cursorFailCooldownUntilMs))
+                {
+                    string cachedPlan = cached != null ? JsonHelper.Str(cached, "plan") : "";
+                    if (!string.IsNullOrEmpty(cachedPlan))
+                    {
+                        rec.TierLabel = cachedPlan;
+                        rec.UsageStatusText = string.Equals(rec.TierLabel, "Free", StringComparison.OrdinalIgnoreCase)
+                            ? "Free tier"
+                            : "Signed in (limits need token)";
+                        rec.AuthHelpText = !IsNetworkAvailable()
+                            ? "Offline — showing last known tier."
+                            : "Cursor CLI stores credentials in Windows secret store.";
+                    }
+                    else
+                    {
+                        rec.UsageStatusText = !IsNetworkAvailable() ? "Offline" : "Waiting for auth";
+                        rec.AuthHelpText = !IsNetworkAvailable()
+                            ? "No internet connection."
+                            : "Run `cursor-agent login` or paste CURSOR_AUTH_TOKEN.";
+                    }
+                }
                 else if (cursorCmd != null)
                 {
                     var about = await TryRunCursorAboutAsync(cursorCmd).ConfigureAwait(false);
                     if (about.Item1)
                     {
+                        _cursorFailCooldownUntilMs = 0;
                         rec.TierLabel = string.IsNullOrEmpty(about.Item2) ? "Free" : about.Item2;
                         SaveLimitsCache(cacheKey, new List<LimitWindow>(), rec.TierLabel);
                         rec.UsageStatusText = string.Equals(rec.TierLabel, "Free", StringComparison.OrdinalIgnoreCase)
@@ -2167,6 +2302,7 @@ namespace AgentsPlugin
                     }
                     else
                     {
+                        _cursorFailCooldownUntilMs = NowMs() + CliFailCooldownMs;
                         rec.UsageStatusText = "Waiting for auth";
                         rec.AuthHelpText = "Run `cursor-agent login` or paste CURSOR_AUTH_TOKEN.";
                     }

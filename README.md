@@ -7,18 +7,22 @@
 A tiny native Windows 11 taskbar tray app (`Agents.exe`) that tracks your AI coding subscriptions, rate-limit windows, prepaid balances, 30-day spend, and local models from one clean flyout.
 
 <p align="center">
+  <a href="https://apps.microsoft.com/detail/9MV9QZ3S8H9V">
+    <img src="https://img.shields.io/badge/Get_it_from-Microsoft_Store-0078D4?style=for-the-badge&logo=windows11&logoColor=white" alt="Get it from Microsoft Store" />
+  </a>
+  &nbsp;&nbsp;
   <a href="https://github.com/quitefoundry/agents-usage/releases/latest">
     <img src="https://img.shields.io/badge/Download_Latest-GitHub_Releases-2da44e?style=for-the-badge&logo=github" alt="Download Latest Release" />
   </a>
   &nbsp;&nbsp;
   <a href="https://github.com/quitefoundry/agents-usage/releases/latest/download/Agents.exe">
-    <img src="https://img.shields.io/badge/Direct_Download-Agents.exe_(~396_KB)-0969da?style=for-the-badge&logo=windows11" alt="Direct Download Agents.exe" />
+    <img src="https://img.shields.io/badge/Direct_Download-Agents.exe_(~400_KB)-0969da?style=for-the-badge&logo=windows11" alt="Direct Download Agents.exe" />
   </a>
 </p>
 
-> Always download from the [Latest Release](https://github.com/quitefoundry/agents-usage/releases/latest). If you are still on `v1.0.0` or `v1.0.1`, grab `v1.0.2+` once to get settings persistence and the `60s` 1-click updater.
+> **Recommended for most Windows 11 users:** Install from the **[Microsoft Store](https://apps.microsoft.com/detail/9MV9QZ3S8H9V)** for automatic signing (works with **Smart App Control On**) and automatic background updates.
 >
-> **Smart App Control:** GitHub builds are currently unsigned. If Windows 11 Smart App Control is set to **On**, use the Microsoft Store version once live, or build locally from source with `.\build.ps1`.
+> **Standalone GitHub builds:** Always download from the [Latest Release](https://github.com/quitefoundry/agents-usage/releases/latest). GitHub `.exe` builds are unsigned, so if Smart App Control is **On**, use the [Microsoft Store](https://apps.microsoft.com/detail/9MV9QZ3S8H9V) version or build from source with `.\build.ps1`.
 
 <p align="center">
   <img src="docs/screenshot-dark.png" alt="Agents Usage Dark Mode" width="340" />
@@ -27,6 +31,12 @@ A tiny native Windows 11 taskbar tray app (`Agents.exe`) that tracks your AI cod
 </p>
 
 ## 1. Quick Start
+
+**Option A (recommended): Microsoft Store**
+
+Install **[Agents Usage from the Microsoft Store](https://apps.microsoft.com/detail/9MV9QZ3S8H9V)**. It is Microsoft-signed (works with Smart App Control On) and updates automatically.
+
+**Option B: Standalone GitHub download**
 
 1. Download **`Agents.exe`** (or **`AgentsUsage-vX.Y.Z-win-x64.zip`** if you also want the 4 starter skills) from the [Latest Release](https://github.com/quitefoundry/agents-usage/releases/latest).
 2. Move it into its own writable folder, not `Downloads\` and not `C:\Program Files\`:
@@ -61,7 +71,8 @@ Your settings, theme choice, cache, and encrypted keys live separately in `%LOCA
 - **Installed CLI tick marks & Custom CLI:** The Add picker marks CLIs already installed on disk with a green checkmark, runs atomic health-checked installs with rollback on broken downloads, and lets you add any favorite CLI (with monogram icon and optional drop-in usage JSON).
 - **Clearer card controls:** Always-visible subtle trash icon opens an inline bar to hide/remove a card (keeping CLI and transcripts) or uninstall the CLI separately.
 - **Free tier & official endpoints:** Shows live Free tiers where exposed (Codex Monthly, Grok Weekly, Cursor `about --format json`, OpenCode Go `/inference/go/v1/usage`, OpenRouter 0-credit Free).
-- **Low idle footprint:** Single `~396 KB` `.NET Framework 4.8` WPF binary with zero external dependencies. Clears its card tree when hidden and trims working set down to a few MB idle.
+- **Offline-safe polling:** Detects offline networks before calling remote APIs or CLI probes, uses read-only status checks (`agy login --status`, `agy usage --json`, `codex login status`, `NO_OPEN_BROWSER=1`), pauses failing background CLI checks for 5 minutes, and refreshes automatically when internet returns. No surprise login browser tabs when offline.
+- **Low idle footprint:** Single `~400 KB` `.NET Framework 4.8` WPF binary with zero external dependencies. Clears its card tree when hidden and trims working set down to a few MB idle.
 
 ### Tray Icon & Right-Click Menu
 
@@ -98,7 +109,7 @@ Always update when a new release comes out so you stay current with provider API
 
 | Where you installed it | How updates happen | What you do |
 |---|---|---|
-| **Microsoft Store** | Automatic background updates via the Store app | Nothing |
+| **Microsoft Store** ([link](https://apps.microsoft.com/detail/9MV9QZ3S8H9V)) | Automatic background updates via the Store app | Nothing |
 | **GitHub `Agents.exe`** | Checks `releases/latest` at most once every 24h (or tray menu **`Check for updates (vX.Y.Z)`**) and shows a Windows notification plus **`· Update vX.Y.Z`** next to the version in the flyout | Click the notification or **`· Update vX.Y.Z`**, then click **Yes**. Downloads `Agents.exe` and `SHA256SUMS.txt`, checks the SHA-256 hash, swaps in place, and restarts |
 | **GitHub `.zip`** | Same 1-click updater replaces `Agents.exe` in your extracted folder | Same as above (only re-extract if you want updated `skills\` files) |
 

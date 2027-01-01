@@ -1199,7 +1199,8 @@ namespace AgentsPlugin
                     || rec.UsageStatusText == "Signed in (limits need token)"
                     || rec.UsageStatusText == "No active subscription"
                     || rec.UsageStatusText == "No usage collector"
-                    || rec.UsageStatusText == "CLI not installed";
+                    || rec.UsageStatusText == "CLI not installed"
+                    || rec.UsageStatusText == "Offline";
                 var def = ProviderCatalog.Find(rec.Id);
                 bool cliMissing = def != null && !string.IsNullOrEmpty(def.HarnessCmd) && Launcher.FindCommand(def.HarnessCmd) == null;
                 string linkText = needsAuth
