@@ -8,15 +8,17 @@ A tiny native Windows 11 taskbar tray app (`Agents.exe`) that tracks your AI cod
 
 <p align="center">
   <a href="https://apps.microsoft.com/detail/9MV9QZ3S8H9V">
-    <img src="https://img.shields.io/badge/Get_it_from-Microsoft_Store-0078D4?style=for-the-badge&logo=windows11&logoColor=white" alt="Get it from Microsoft Store" />
+    <img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft Store" height="44" />
   </a>
-  &nbsp;&nbsp;
+</p>
+
+<p align="center">
   <a href="https://github.com/quitefoundry/agents-usage/releases/latest">
-    <img src="https://img.shields.io/badge/Download_Latest-GitHub_Releases-2da44e?style=for-the-badge&logo=github" alt="Download Latest Release" />
+    <img src="https://img.shields.io/badge/GitHub_Releases-Latest_Build-2da44e?style=for-the-badge&logo=github" alt="Download Latest Release" />
   </a>
   &nbsp;&nbsp;
   <a href="https://github.com/quitefoundry/agents-usage/releases/latest/download/Agents.exe">
-    <img src="https://img.shields.io/badge/Direct_Download-Agents.exe_(~400_KB)-0969da?style=for-the-badge&logo=windows11" alt="Direct Download Agents.exe" />
+    <img src="https://img.shields.io/badge/Direct_Download-Agents.exe_(~399_KB)-0969da?style=for-the-badge&logo=windows11&logoColor=white" alt="Direct Download Agents.exe" />
   </a>
 </p>
 
@@ -72,7 +74,7 @@ Your settings, theme choice, cache, and encrypted keys live separately in `%LOCA
 - **Clearer card controls:** Always-visible subtle trash icon opens an inline bar to hide/remove a card (keeping CLI and transcripts) or uninstall the CLI separately.
 - **Free tier & official endpoints:** Shows live Free tiers where exposed (Codex Monthly, Grok Weekly, Cursor `about --format json`, OpenCode Go `/inference/go/v1/usage`, OpenRouter 0-credit Free).
 - **Offline-safe polling:** Detects offline networks before calling remote APIs or CLI probes, uses read-only status checks (`agy login --status`, `agy usage --json`, `codex login status`, `NO_OPEN_BROWSER=1`), pauses failing background CLI checks for 5 minutes, and refreshes automatically when internet returns. No surprise login browser tabs when offline.
-- **Low idle footprint:** Single `~400 KB` `.NET Framework 4.8` WPF binary with zero external dependencies. Clears its card tree when hidden and trims working set down to a few MB idle.
+- **Low idle footprint:** Single `~399 KB` `.NET Framework 4.8` WPF binary with zero external dependencies. Clears its card tree when hidden and trims working set down to a few MB idle.
 
 ### Tray Icon & Right-Click Menu
 
